@@ -37,7 +37,7 @@ from pynput.mouse import Controller as MouseController
 SITE_URL = os.environ.get("PHONE_REMOTE_SITE", "https://pocket-remote-cg.netlify.app")
 BROKER_HOST = "broker.emqx.io"
 BROKER_PORT = 8883  # MQTT over TLS
-MAX_AGE_MS = 20_000  # reject messages older than this (replay protection)
+MAX_AGE_MS = 120_000  # reject messages older than this (replay protection)
 
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PhoneRemote"
 CONFIG_FILE = DATA_DIR / "config.json"
@@ -162,6 +162,7 @@ class Agent:
         self.cmd_topic = f"phoneremote/{self.channel}/c"
         self.status_topic = f"phoneremote/{self.channel}/s"
         self.seen = {}  # nonce -> time, to drop replayed messages
+        self.last_reject = {}
         self.host = socket.gethostname()
 
         self.client = mqtt.Client(
@@ -178,21 +179,35 @@ class Agent:
         nonce = secrets.token_bytes(12)
         return nonce + self.aes.encrypt(nonce, json.dumps(obj).encode(), self.aad)
 
+    def reject(self, reason: str):
+        """Log why a message was dropped, at most once per reason every 10 s."""
+        now = time.time()
+        if now - self.last_reject.get(reason, 0) > 10:
+            self.last_reject[reason] = now
+            log.warning("Dropped a message: %s", reason)
+
     def open(self, payload: bytes):
         if len(payload) < 12 + 16:
+            self.reject("too short")
             return None
         nonce = payload[:12]
         try:
             msg = json.loads(self.aes.decrypt(nonce, payload[12:], self.aad))
         except (InvalidTag, ValueError):
+            self.reject("could not decrypt (link from an old or different key?)")
             return None
         now = time.time() * 1000
-        if abs(now - float(msg.get("ts", 0))) > MAX_AGE_MS:
-            return None
         if nonce in self.seen:
+            self.reject("duplicate (replayed)")
+            return None
+        # Pings are harmless, so they skip the clock check: the pong carries
+        # this laptop's time, which lets the page correct a phone clock that is off.
+        skew = now - float(msg.get("ts", 0))
+        if msg.get("t") != "ping" and abs(skew) > MAX_AGE_MS:
+            self.reject(f"timestamp off by {skew / 1000:.0f} s (phone clock wrong?)")
             return None
         self.seen[nonce] = now
-        if len(self.seen) > 5000:
+        if len(self.seen) > 20000:
             self.seen = {n: t for n, t in self.seen.items() if now - t < MAX_AGE_MS}
         return msg
 

@@ -189,6 +189,7 @@ const aad = enc.encode(pairing.channel);
 const CMD = `phoneremote/${pairing.channel}/c`, STATUS = `phoneremote/${pairing.channel}/s`;
 let aesKey = null, client = null, relayUp = false, agentOnline = null, lastPong = 0, rtt = null;
 let onTyped = () => {};
+let clockOffset = 0;
 
 // ---- status line ----
 function render() {
@@ -204,7 +205,7 @@ function render() {
 
 // ---- encryption (AES-256-GCM, shared key from the link) ----
 async function seal(obj) {
-  obj.ts = Date.now();
+  obj.ts = Date.now() + clockOffset; // laptop's clock, in case this device's clock is off
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, aesKey, enc.encode(JSON.stringify(obj))));
   const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out;
@@ -239,7 +240,10 @@ async function start() {
     if (!m) return;
     agentOnline = !!m.online;
     if (m.typed) onTyped(m.typed, m.window);
-    if (m.pong && pings[m.pong]) { rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now(); }
+    if (m.pong && pings[m.pong]) {
+      rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
+      clockOffset = Math.round(m.ts - (Date.now() - rtt / 2)); // laptop clock minus ours
+    }
     else if (m.online) lastPong = Date.now();
     render();
   });
