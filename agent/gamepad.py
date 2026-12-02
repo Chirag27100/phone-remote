@@ -41,6 +41,8 @@ class Gamepad:
         self.n = -1
         self.last = 0.0
         self.neutral = True
+        self.usage = {}  # what was used since the last log line (for troubleshooting)
+        self.usage_logged = time.monotonic()
         threading.Thread(target=self._watchdog, name="gamepad", daemon=True).start()
 
     def available(self):
@@ -81,6 +83,11 @@ class Gamepad:
         vg = _lib()
         B, S, D = vg.DS4_BUTTONS, vg.DS4_SPECIAL_BUTTONS, vg.DS4_DPAD_DIRECTIONS
         on = {name for i, name in enumerate(BITS) if bits >> i & 1}
+        u = self.usage
+        u["left stick"] = max(u.get("left stick", 0), abs(lx) + abs(ly))
+        u["right stick"] = max(u.get("right stick", 0), abs(rx) + abs(ry))
+        for name in on:
+            u.setdefault("buttons", set()).add(name)
         p = self.pad
         p.reset()
         for name, button in (
@@ -135,6 +142,13 @@ class Gamepad:
                 if self.pad is None:
                     continue
                 idle = time.monotonic() - self.last
+                if time.monotonic() - self.usage_logged > 10:
+                    u, self.usage, self.usage_logged = self.usage, {}, time.monotonic()
+                    if u.get("left stick", 0) > 0.05 or u.get("right stick", 0) > 0.05 or u.get("buttons"):
+                        self.log.info("Controller used: left stick %s, right stick %s, buttons %s",
+                                      "yes" if u.get("left stick", 0) > 0.05 else "no",
+                                      "yes" if u.get("right stick", 0) > 0.05 else "no",
+                                      ", ".join(sorted(u.get("buttons", ()))) or "none")
                 if idle > RELEASE_AFTER and not self.neutral:
                     self._set(0, 0, 0, 0, 0, 0, 0)
                     self.log.info("Controller let go (no updates from the phone)")

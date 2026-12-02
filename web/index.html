@@ -1363,34 +1363,29 @@ function gpCloseView() {
   try { screen.orientation && screen.orientation.unlock && screen.orientation.unlock(); } catch (e) {}
 }
 $('gpStart').addEventListener('click', gpOpenView);
-$$('[data-gp-exit]').forEach(b => b.addEventListener('pointerup', e => { e.preventDefault(); gpCloseView(); }));
 document.addEventListener('visibilitychange', () => { if (document.hidden && gpOpen) { gpNeutral(); gpSend(); } });
-// Stop iOS from scrolling, zooming or selecting while you play
-gp.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
 gp.addEventListener('contextmenu', e => e.preventDefault());
 
-// Buttons: each finger holds its own button; several at once is fine
-const gpPresses = new Map(); // pointerId -> button element
+// ---- controller input ----
+// iPhone Safari is tracked with native touch events (by touch identifier): its
+// pointer events can cancel a second finger as a "pinch" and lose a finger-up,
+// which left a stick dead. A mouse (laptop testing) uses pointer events.
+const gpPresses = new Map(); // touch/pointer id -> button element
 const setBit = (name, on) => {
   const i = GP_BITS.indexOf(name);
   gs.b = on ? gs.b | (1 << i) : gs.b & ~(1 << i);
 };
-$$('#gamepad [data-b]').forEach(btn => {
-  btn.addEventListener('pointerdown', e => {
-    e.preventDefault();
-    try { btn.setPointerCapture(e.pointerId); } catch (err) {}
-    gpPresses.set(e.pointerId, btn);
-    setBit(btn.dataset.b, true); btn.classList.add('on'); gpSend();
-  });
-  const up = e => {
-    if (gpPresses.get(e.pointerId) !== btn) return;
-    gpPresses.delete(e.pointerId);
-    if (![...gpPresses.values()].includes(btn)) { setBit(btn.dataset.b, false); btn.classList.remove('on'); }
-    gpSend();
-  };
-  btn.addEventListener('pointerup', up);
-  btn.addEventListener('pointercancel', up);
-});
+function btnDown(id, btn) {
+  gpPresses.set(id, btn);
+  setBit(btn.dataset.b, true); btn.classList.add('on'); gpSend();
+}
+function btnUp(id) {
+  const btn = gpPresses.get(id);
+  if (!btn) return;
+  gpPresses.delete(id);
+  if (![...gpPresses.values()].includes(btn)) { setBit(btn.dataset.b, false); btn.classList.remove('on'); }
+  gpSend();
+}
 
 // Sticks: put a finger down anywhere in the half and the stick appears under it
 const STICK_R = 52; // px of finger travel for a full push
@@ -1405,30 +1400,74 @@ function resetZone(z) {
   stick.style.left = stick.style.top = '';
   stick.firstElementChild.style.transform = '';
 }
-for (const z of gpZones) {
-  const stick = z.el.firstElementChild, knob = stick.firstElementChild;
-  z.el.addEventListener('pointerdown', e => {
-    if (z.pid != null) return;
-    e.preventDefault();
-    try { z.el.setPointerCapture(e.pointerId); } catch (err) {}
-    const r = z.el.getBoundingClientRect();
-    z.pid = e.pointerId; z.ox = e.clientX; z.oy = e.clientY;
-    stick.style.left = (e.clientX - r.left) + 'px'; stick.style.top = (e.clientY - r.top) + 'px';
-    z.el.classList.add('active');
-  });
-  z.el.addEventListener('pointermove', e => {
-    if (e.pointerId !== z.pid) return;
-    let dx = e.clientX - z.ox, dy = e.clientY - z.oy;
-    const d = Math.hypot(dx, dy);
-    if (d > STICK_R) { dx *= STICK_R / d; dy *= STICK_R / d; }
-    knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    const nx = dx / STICK_R, ny = dy / STICK_R;
-    if (Math.abs(nx - gs[z.x]) + Math.abs(ny - gs[z.y]) > 0.01) { gs[z.x] = nx; gs[z.y] = ny; gpSend(); }
-  });
-  const end = e => { if (e.pointerId === z.pid) { resetZone(z); gpSend(); } };
-  z.el.addEventListener('pointerup', end);
-  z.el.addEventListener('pointercancel', end);
+function zoneStart(z, id, x, y) {
+  const r = z.el.getBoundingClientRect(), stick = z.el.firstElementChild;
+  z.pid = id; z.ox = x; z.oy = y;
+  stick.style.left = (x - r.left) + 'px'; stick.style.top = (y - r.top) + 'px';
+  z.el.classList.add('active');
 }
+function zoneMove(z, x, y) {
+  let dx = x - z.ox, dy = y - z.oy;
+  const d = Math.hypot(dx, dy);
+  if (d > STICK_R) { dx *= STICK_R / d; dy *= STICK_R / d; }
+  z.el.firstElementChild.firstElementChild.style.transform = `translate(${dx}px, ${dy}px)`;
+  const nx = dx / STICK_R, ny = dy / STICK_R;
+  if (Math.abs(nx - gs[z.x]) + Math.abs(ny - gs[z.y]) > 0.01) { gs[z.x] = nx; gs[z.y] = ny; gpSend(); }
+}
+const zoneOf = id => gpZones.find(z => z.pid === id);
+
+// One finger (or the mouse) touches down at x,y on element el
+function inputStart(id, el, x, y) {
+  if (!el) return;
+  if (el.closest('[data-gp-exit]')) { gpCloseView(); return; }
+  const btn = el.closest('#gamepad [data-b]');
+  if (btn) { btnDown(id, btn); return; }
+  const zel = el.closest('.gp-zone');
+  const z = zel && gpZones.find(z => z.el === zel);
+  if (z && z.pid == null) zoneStart(z, id, x, y);
+}
+function inputMove(id, x, y) {
+  const z = zoneOf(id);
+  if (z) { zoneMove(z, x, y); return; }
+  // Slide a finger across the D-pad or the face buttons, like on a real pad
+  const btn = gpPresses.get(id);
+  if (!btn || !(btn.classList.contains('d') || btn.classList.contains('f'))) return;
+  const el = document.elementFromPoint(x, y), next = el && el.closest('#gamepad [data-b]');
+  if (next && next !== btn && next.parentElement === btn.parentElement) { btnUp(id); btnDown(id, next); }
+}
+function inputEnd(id) {
+  const z = zoneOf(id);
+  if (z) { resetZone(z); gpSend(); }
+  btnUp(id);
+}
+
+gp.addEventListener('touchstart', e => {
+  e.preventDefault(); // no scrolling, zooming or text selection while playing
+  // Drop any finger we still think is down but iOS no longer reports (a lost touchend)
+  const live = new Set([...e.touches].map(t => t.identifier));
+  for (const z of gpZones) if (typeof z.pid === 'number' && !live.has(z.pid)) resetZone(z);
+  for (const id of [...gpPresses.keys()]) if (typeof id === 'number' && !live.has(id)) btnUp(id);
+  for (const t of e.changedTouches) inputStart(t.identifier, t.target instanceof Element ? t.target : null, t.clientX, t.clientY);
+}, { passive: false });
+gp.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) inputMove(t.identifier, t.clientX, t.clientY);
+}, { passive: false });
+const touchEnd = e => { for (const t of e.changedTouches) inputEnd(t.identifier); };
+gp.addEventListener('touchend', touchEnd);
+gp.addEventListener('touchcancel', touchEnd);
+
+// Mouse / pen (and touch on browsers without touch events)
+const viaPointer = e => e.pointerType !== 'touch' || !('ontouchstart' in window);
+gp.addEventListener('pointerdown', e => {
+  if (!viaPointer(e)) return;
+  e.preventDefault();
+  try { gp.setPointerCapture(e.pointerId); } catch (err) {}
+  inputStart('p' + e.pointerId, e.target instanceof Element ? e.target : null, e.clientX, e.clientY);
+});
+gp.addEventListener('pointermove', e => { if (viaPointer(e)) inputMove('p' + e.pointerId, e.clientX, e.clientY); });
+gp.addEventListener('pointerup', e => { if (viaPointer(e)) inputEnd('p' + e.pointerId); });
+gp.addEventListener('pointercancel', e => { if (viaPointer(e)) inputEnd('p' + e.pointerId); });
 
 // ================= touchpad =================
 const pad = $('pad'), glow = $('glow');
