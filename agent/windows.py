@@ -6,6 +6,7 @@ Open apps and browser tabs on this Windows laptop, for the remote's "Apps" panel
   read through Windows UI Automation (the accessibility interface screen
   readers use), without touching the mouse
 - focus(hwnd), select_tab(hwnd, index, title): bring a window or tab forward
+- close_window(hwnd), close_tab(hwnd, index, title): close them
 - icon_png(exe): the app's icon as PNG bytes
 
 All functions block, so the agent calls them from a worker thread
@@ -259,12 +260,8 @@ def select_tab(hwnd, index: int, title: str) -> bool:
     """Focus the window, then switch to the tab (matched by title, index as a hint)."""
     focus(hwnd)
     items = _tab_items(hwnd)
-    names = [clean_tab_title(t.Name or "") for t in items]
-    if 0 <= index < len(items) and names[index] == title:
-        target = items[index]
-    elif title in names:
-        target = items[names.index(title)]
-    else:
+    target = _find_tab(items, index, title)
+    if target is None:
         return False
     for attempt in ("select", "invoke", "legacy"):
         try:
@@ -290,6 +287,62 @@ def select_tab(hwnd, index: int, title: str) -> bool:
         user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
         return True
     return False
+
+
+def _find_tab(items, index: int, title: str):
+    names = [clean_tab_title(t.Name or "") for t in items]
+    if 0 <= index < len(items) and names[index] == title:
+        return items[index]
+    if title in names:
+        return items[names.index(title)]
+    return None
+
+
+def close_tab(hwnd, index: int, title: str) -> bool:
+    """Close one tab using its own close button, without switching to it.
+    Falls back to switching to it and pressing Ctrl+W."""
+    items = _tab_items(hwnd)
+    target = _find_tab(items, index, title)
+    if target is None:
+        return False
+    try:
+        buttons = [c for c in target.GetChildren()
+                   if c.ControlTypeName == "ButtonControl" and (c.Name or "").lower().startswith("close")]
+    except Exception:
+        buttons = []
+    # Pressing the tab's own close button is done once the call goes through.
+    # (The browser removes the tab a moment later; don't press anything else.)
+    for b in buttons[:1]:
+        for attempt in ("invoke", "legacy"):
+            try:
+                if attempt == "invoke":
+                    b.GetInvokePattern().Invoke()
+                else:
+                    b.GetLegacyIAccessiblePattern().DoDefaultAction()
+                return True
+            except Exception:
+                continue
+    if not select_tab(hwnd, index, title):
+        return False
+    time.sleep(0.05)
+    VK_CONTROL, VK_W = 0x11, 0x57
+    user32.keybd_event(VK_CONTROL, 0, 0, 0)
+    user32.keybd_event(VK_W, 0, 0, 0)
+    user32.keybd_event(VK_W, 0, KEYEVENTF_KEYUP, 0)
+    user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+    return True
+
+
+WM_CLOSE = 0x0010
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+
+def close_window(hwnd) -> bool:
+    """Ask a window to close, exactly like clicking its X (apps can still ask to save)."""
+    hwnd = wintypes.HWND(hwnd)
+    if not user32.IsWindow(hwnd):
+        return False
+    return bool(user32.PostMessageW(hwnd, WM_CLOSE, 0, 0))
 
 
 # ---------------------------------------------------------------- icons

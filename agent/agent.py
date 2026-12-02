@@ -41,7 +41,7 @@ from pynput.mouse import Controller as MouseController
 import windows as winapps  # open apps and browser tabs (agent/windows.py)
 from pointer import Lane, Mover  # smooth cursor + the fast movement lane (agent/pointer.py)
 
-APPS_COMMANDS = ("wins", "focus", "tab", "icon")
+APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
 
 # ---- settings ---------------------------------------------------------------
 SITE_URL = os.environ.get("PHONE_REMOTE_SITE", "https://pocket-remote-cg.netlify.app")
@@ -303,7 +303,7 @@ class Agent:
             reply({"pong": msg.get("id"), "ts": int(now * 1000)})
             return
         if t in APPS_COMMANDS:
-            if t in ("focus", "tab"):
+            if t in ("focus", "tab", "closewin", "closetab"):
                 log.info("Command %s via %s", t, via)
             asyncio.ensure_future(self.apps_command(msg, reply))
             return
@@ -353,6 +353,12 @@ class Agent:
             ok = self._uia is not None and winapps.select_tab(
                 int(msg["win"]), int(msg.get("i", -1)), str(msg.get("title", "")))
             return {"tabbed": msg.get("title"), "ok": bool(ok)}
+        if t == "closewin":
+            return {"closed": msg.get("id"), "ok": winapps.close_window(int(msg["id"]))}
+        if t == "closetab":
+            ok = self._uia is not None and winapps.close_tab(
+                int(msg["win"]), int(msg.get("i", -1)), str(msg.get("title", "")))
+            return {"closed": msg.get("title"), "ok": bool(ok)}
         if t == "icon":
             exe = str(msg.get("exe", ""))
             png = winapps.icon_png(self.exe_paths.get(exe, ""))

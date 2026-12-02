@@ -207,6 +207,15 @@
   .tab .ic { width:16px; height:16px; color:var(--faint); position:absolute; left:22px; }
   .tab.active { font-weight:600; }
   .tab.active .ic { color:var(--accent); }
+  /* close buttons beside each window and tab */
+  .line { display:flex; align-items:center; }
+  .line > .win, .line > .tab { flex:1; min-width:0; }
+  .x { flex:none; height:36px; min-width:36px; margin-right:8px; padding:0 8px; border:0; border-radius:18px; background:none;
+    color:var(--faint); display:grid; place-items:center; cursor:pointer; font:inherit; font-size:13px; font-weight:600; }
+  .x .ic { width:18px; height:18px; }
+  .x:hover { background:var(--raised); color:var(--ink); }
+  .x:active { background:var(--raised); }
+  .x.armed { background:var(--bad); color:#fff; padding:0 14px; }
   .empty { color:var(--muted); text-align:center; padding:40px 16px; margin:0; }
 
   /* segmented control (Appearance) */
@@ -885,7 +894,7 @@ function fromLaptop(m) {
   }
   if (m.host) laptopName = m.host;
   if (m.typed) onTyped(m.typed, m.window);
-  if (m.wins || m.icon !== undefined || m.focused !== undefined || m.tabbed !== undefined || m.appsError) onApps(m);
+  if (m.wins || m.icon !== undefined || m.focused !== undefined || m.tabbed !== undefined || m.closed !== undefined || m.appsError) onApps(m);
   if (m.pong && pings[m.pong]) {
     rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
     clockOffset = Math.round(m.ts - (Date.now() - rtt / 2)); // laptop clock minus ours
@@ -1048,6 +1057,7 @@ applyTheme(currentTheme());
 
 // ================= apps: open windows and browser tabs on the laptop =================
 let appsData = null, appsPending = false, appsAskedAt = 0, appsError = '';
+let armedWin = null, armedTimer = null; // window whose close button is waiting for a second tap
 const icons = {};
 try { Object.assign(icons, JSON.parse(store.get('icons') || '{}')); } catch (e) {}
 const iconAsked = new Set();
@@ -1069,6 +1079,11 @@ onApps = m => {
     $$(`.appicon[data-exe="${CSS.escape(m.icon)}"]`).forEach(el => { el.innerHTML = `<img alt="" src="${icons[m.icon]}">`; });
   }
   if (m.focused !== undefined || m.tabbed !== undefined) setTimeout(() => requestApps(true), 250);
+  // After a close, re-read the list (an app may have asked to save, or the close failed)
+  if (m.closed !== undefined) {
+    setTimeout(() => requestApps(true), m.ok ? 700 : 0);
+    if (m.ok) setTimeout(() => requestApps(true), 2000);
+  }
 };
 function renderApps() {
   const list = $('appsList');
@@ -1088,17 +1103,50 @@ function renderApps() {
     const icon = icons[w.exe] ? `<img alt="" src="${icons[w.exe]}">` : esc((w.app || '?')[0].toUpperCase());
     const badge = w.front ? '<span class="badge">In front</span>' : w.min ? '<span class="badge min">Minimized</span>' : '';
     html.push(`<div class="app">
-      <button class="win" data-win="${w.id}"><span class="appicon" data-exe="${esc(w.exe)}">${icon}</span>
+      <div class="line"><button class="win" data-win="${w.id}"><span class="appicon" data-exe="${esc(w.exe)}">${icon}</span>
         <span class="t"><b>${esc(w.app)}</b><small>${esc(w.title)}</small></span>${badge}</button>
-      ${shownTabs.length ? `<div class="tabs">${shownTabs.map(t => `
+        ${armedWin === w.id ? `<button class="x armed" data-closewin="${w.id}">Close</button>`
+          : `<button class="x" data-closewin="${w.id}" aria-label="Close ${esc(w.app)} window"><svg class="ic"><use href="#i-close"/></svg></button>`}</div>
+      ${shownTabs.length ? `<div class="tabs">${shownTabs.map(t => `<div class="line">
         <button class="tab${t.active ? ' active' : ''}" data-win="${w.id}" data-i="${t.i}" data-title="${esc(t.title)}">
-          <svg class="ic"><use href="#i-globe"/></svg><span>${esc(t.title)}</span></button>`).join('')}</div>` : ''}
+          <svg class="ic"><use href="#i-globe"/></svg><span>${esc(t.title)}</span></button>
+        <button class="x" data-closetab data-win="${w.id}" data-i="${t.i}" data-title="${esc(t.title)}" aria-label="Close tab ${esc(t.title)}"><svg class="ic"><use href="#i-close"/></svg></button></div>`).join('')}</div>` : ''}
     </div>`);
   }
   list.innerHTML = html.join('') || `<p class="empty">${q ? 'Nothing open matches your search.' : 'No open windows on the laptop.'}</p>`;
 }
+function disarmClose() {
+  clearTimeout(armedTimer);
+  if (armedWin != null) { armedWin = null; renderApps(); }
+}
 $('appsList').addEventListener('click', e => {
   if (Date.now() - suppressClick < 400) return;
+  const x = e.target.closest('.x');
+  if (x && x.hasAttribute('data-closetab')) {
+    // Tabs close on one tap, like the × in the browser
+    const id = +x.dataset.win, i = +x.dataset.i, title = x.dataset.title;
+    send({ t: 'closetab', win: id, i, title });
+    const w = appsData && appsData.find(w => w.id === id);
+    if (w && w.tabs) w.tabs = w.tabs.filter(t => !(t.i === i && t.title === title));
+    armedWin = null; renderApps();
+    return;
+  }
+  if (x) {
+    // Whole windows take a second tap, so a stray tap can't close an app
+    const id = +x.dataset.closewin;
+    clearTimeout(armedTimer);
+    if (armedWin !== id) {
+      armedWin = id; renderApps();
+      armedTimer = setTimeout(disarmClose, 3000);
+      return;
+    }
+    armedWin = null;
+    send({ t: 'closewin', id });
+    if (appsData) appsData = appsData.filter(w => w.id !== id);
+    renderApps();
+    return;
+  }
+  disarmClose();
   const tab = e.target.closest('.tab'), win = e.target.closest('.win');
   if (tab) {
     send({ t: 'tab', win: +tab.dataset.win, i: +tab.dataset.i, title: tab.dataset.title });
