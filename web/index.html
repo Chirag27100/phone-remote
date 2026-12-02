@@ -265,12 +265,60 @@
         "text text text text text text text"; }
   }
 
-  /* ================= big screens: remote + pairing side by side ================= */
-  .aside { display:none; }
+  /* ================= laptops and tablets: sidebar + full-size stage ================= */
+  .aside, .brand { display:none; }
   @media (min-width: 900px) and (min-height: 600px) {
-    body.paired { display:flex; justify-content:center; align-items:center; gap:40px; padding:24px; }
-    body.paired #app { width:420px; height:min(860px, 100%); padding:16px; background:var(--bg); }
-    .aside { display:block; width:320px; }
+    body.paired { display:flex; gap:20px; padding:20px; box-sizing:border-box; }
+    body.paired #app { flex:1; min-width:0; height:100%; box-sizing:border-box; padding:0;
+      grid-template-columns:220px 1fr; grid-template-rows:1fr; grid-template-areas:"rail stage"; gap:24px; }
+
+    /* sidebar: name, connection, modes as a list, theme + settings at the bottom */
+    .rail { grid-area:rail; display:grid; grid-template-columns:1fr auto auto; align-content:start; gap:10px;
+      grid-template-rows:auto auto auto 1fr auto; grid-template-areas:"brand brand brand" "conn conn conn" "modes modes modes" "fill fill fill" ". theme set";
+      background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); border-radius:var(--r-lg); padding:16px; min-height:0; }
+    .brand { grid-area:brand; display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; padding:2px 4px 6px; }
+    .brand img { width:28px; height:28px; border-radius:7px; }
+    .top { display:contents; }
+    .conn { grid-area:conn; justify-content:flex-start; }
+    .top .spacer { grid-area:fill; }
+    #themeBtn { grid-area:theme; } #settingsBtn { grid-area:set; }
+    .iconbtn:hover { background:var(--raised); color:var(--ink); }
+    .modes { grid-area:modes; grid-template-columns:1fr; grid-template-rows:repeat(4, 46px); background:var(--raised); margin-top:6px; }
+    .modes button { flex-direction:row; justify-content:flex-start; gap:12px; height:46px; padding:0 14px; font-size:14.5px; }
+    .modes button:hover { color:var(--ink); }
+    .modes .thumb { width:calc(100% - 8px); height:46px; }
+
+    /* stage: each mode gets a layout that uses the width */
+    .stage { min-width:0; }
+    .m-pad { grid-template-columns:1fr 60px; grid-template-rows:1fr 76px; gap:14px; }
+    .m-pad .btns { gap:14px; }
+    .key:hover { filter:brightness(.97); }
+
+    .m-media { max-width:760px; margin:auto; grid-template-columns:1fr 180px; grid-template-rows:1fr auto auto; gap:14px;
+      align-content:stretch; grid-template-areas:"transport volume" "seek volume" "extra volume"; max-height:540px; }
+    .transport .play { width:180px; height:180px; }
+    .transport .key { width:80px; height:80px; }
+    .seek .key, .extra .key { min-height:72px; }
+    .volume { grid-template-columns:1fr; grid-template-rows:1fr auto 1fr; }
+    .volume .mute { padding:18px 0; border:0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); order:1; }
+    .volume [data-k="volup"] { order:0; } .volume [data-k="voldown"] { order:2; }
+
+    .apps-head { max-width:520px; }
+    .apps-list { grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); align-items:start; gap:14px; }
+    .win:hover, .tab:hover { background:var(--raised); }
+
+    .m-keys { max-width:980px; margin:0 auto; grid-template-columns:repeat(7, 1fr); grid-auto-rows:minmax(64px, 96px); gap:12px;
+      align-content:center;
+      grid-template-areas:
+        "esc tab alttab desk . bksp bksp"
+        ". up . space space enter enter"
+        "left down right space space enter enter"
+        "text text text text text text text"; }
+    .typer { margin-top:12px; }
+  }
+  /* pairing QR beside the remote only when there is room for it (it is also in Settings) */
+  @media (min-width: 1200px) and (min-height: 600px) {
+    .aside { display:block; flex:none; width:300px; align-self:center; }
     .aside .panel { padding:22px; }
     .aside .qr { background:#fff; border-radius:var(--r-md); padding:14px; line-height:0; margin:6px 0 14px; }
     .aside .qr svg { width:100%; height:auto; }
@@ -397,6 +445,7 @@
 <!-- ================= the remote ================= -->
 <div id="app" hidden>
   <div class="rail">
+    <div class="brand"><img src="/icons/favicon-32.png" alt="">Phone Remote</div>
     <div class="top">
       <button class="conn" id="conn" aria-label="Connection and settings">
         <span class="dot" id="dot"></span><span id="status">Connecting</span>
@@ -905,9 +954,9 @@ function setMode(next, dir = 0) {
   if (mode === 'apps') setTimeout(() => { renderApps(); requestApps(true); }); // after the script has fully loaded
 }
 function positionThumb(i = MODES.indexOf(mode)) {
-  const vertical = matchMedia('(orientation: landscape) and (max-height: 560px)').matches;
+  // Works for the bottom bar, the landscape rail and the laptop sidebar alike
   const btn = $$('.modes button')[i];
-  $('thumb').style.transform = vertical ? `translateY(${btn.offsetTop - 4}px)` : `translateX(${btn.offsetLeft - 4}px)`;
+  $('thumb').style.transform = `translate(${btn.offsetLeft - 4}px, ${btn.offsetTop - 4}px)`;
 }
 $$('.modes button').forEach(b => b.addEventListener('click', () => {
   const dir = Math.sign(MODES.indexOf(b.dataset.mode) - MODES.indexOf(mode));
