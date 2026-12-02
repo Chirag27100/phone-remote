@@ -10,7 +10,9 @@
 <meta name="theme-color" content="#0e0f12">
 <meta name="referrer" content="no-referrer">
 <title>Phone Remote</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect x='14' y='4' width='36' height='56' rx='9' fill='%234f8cff'/><circle cx='32' cy='26' r='9' fill='%230e0f12'/></svg>">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <style>
   :root { --bg:#0e0f12; --card:#1b1d23; --card2:#252832; --line:#2a2d36; --fg:#eef0f4; --dim:#8a8f9c; --acc:#4f8cff; --ok:#30a46c; --bad:#e5484d; --warn:#f5a524; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -64,6 +66,10 @@
   #qr { background:#fff; border-radius:16px; padding:14px; line-height:0; }
   #qr svg { width:100%; height:auto; }
   .small { font-size:12.5px; color:var(--dim); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-top:20px; }
+  .install { margin-top:16px; }
+  .install button.b { width:100%; height:46px; background:var(--acc); }
+  .install p { font-size:13px; color:var(--dim); line-height:1.5; margin:0; }
   .linkbtn { background:none; border:0; color:var(--dim); text-decoration:underline; cursor:pointer; font:inherit; font-size:12.5px; padding:0; text-align:left; }
 
   @media (max-width: 860px) {
@@ -92,6 +98,19 @@
       <b>Share → Add to Home Screen</b> so it works like an app.</li>
   </ol>
   <p class="small">Already set up? Open the link the installer gave you, or run <code>pair.bat</code> on the laptop to see it again.</p>
+
+  <form id="pasteForm" class="card">
+    <label for="pasteLink"><b>Have your link?</b> Paste it here.</label>
+    <p class="small" style="margin:4px 0 10px">On iPhone, an app added to the Home Screen doesn't share Safari's data, so paste the link here once.
+      To get it, tap <b>⧉ → Copy link</b> on the laptop's page.</p>
+    <div class="kbd">
+      <input id="pasteLink" placeholder="https://pocket-remote-cg.netlify.app/#…" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button class="b" type="submit">Open</button>
+    </div>
+    <div id="pasteNote" class="note"></div>
+  </form>
+
+  <div class="install" hidden></div>
 </section>
 
 <!-- The remote -->
@@ -145,6 +164,7 @@
     <p>Scan with your phone's camera. Then tap <b>Share → Add to Home Screen</b>.</p>
     <div id="qr"></div>
     <p class="small">This link is a private key to this laptop. Don't share it. Run <code>pair.bat --new-key</code> on the laptop to revoke it.</p>
+    <div class="install" hidden></div>
     <button class="linkbtn" id="copyLink">Copy link</button>
     <button class="linkbtn" id="forget">Forget this laptop on this device</button>
     <button class="b" id="pairClose" style="margin-top:8px;padding:0 24px">Done</button>
@@ -175,6 +195,46 @@ else {
   pairing = parse(store.get('pr-link'));
   if (pairing) history.replaceState(null, '', '#' + pairing.channel + '.' + pairing.key);
 }
+// ---- installable app (PWA) ----
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let installPrompt = null;
+function renderInstall() {
+  document.querySelectorAll('.install').forEach(box => {
+    if (standalone) { box.hidden = true; return; }
+    if (installPrompt) {
+      box.innerHTML = '<button class="b" type="button">Install app</button>';
+      box.firstChild.onclick = async () => {
+        installPrompt.prompt();
+        await installPrompt.userChoice.catch(() => {});
+        installPrompt = null; renderInstall();
+      };
+      box.hidden = false;
+    } else if (isIOS) {
+      box.innerHTML = '<p><b>Install on iPhone:</b> tap <b>Share</b> (the square with the arrow) → <b>Add to Home Screen</b>. ' +
+        'Open the new Remote app once and paste your link if it asks.</p>';
+      box.hidden = false;
+    } else box.hidden = true;
+  });
+}
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; renderInstall(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; renderInstall(); });
+renderInstall();
+
+// Paste a link (needed once in an iPhone Home Screen app, which can't see Safari's data)
+$('pasteForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = $('pasteLink').value.trim();
+  const p = parse(v.includes('#') ? v.slice(v.indexOf('#')) : v);
+  if (!p) { $('pasteNote').textContent = "That doesn't look like a Phone Remote link."; $('pasteNote').className = 'note bad'; return; }
+  store.set('pr-link', '#' + p.channel + '.' + p.key);
+  location.replace(location.pathname + '#' + p.channel + '.' + p.key);
+  location.reload();
+});
+
 // A new link pasted into an open tab only changes the hash: start over with it.
 window.addEventListener('hashchange', () => {
   const p = parse(location.hash);
@@ -189,17 +249,53 @@ const aad = enc.encode(pairing.channel);
 const CMD = `phoneremote/${pairing.channel}/c`, STATUS = `phoneremote/${pairing.channel}/s`;
 let aesKey = null, client = null, relayUp = false, agentOnline = null, lastPong = 0, rtt = null;
 let onTyped = () => {};
-let clockOffset = 0;
+let clockOffset = 0, relaySince = 0;
+
+// ---- direct link (WebRTC data channel), set up through the encrypted relay ----
+let pc = null, dc = null, directId = null, directTimer = null;
+const isDirect = () => dc && dc.readyState === 'open';
+
+function closeDirect() {
+  try { dc && dc.close(); } catch (e) {}
+  try { pc && pc.close(); } catch (e) {}
+  pc = dc = null; directId = null;
+}
+async function startDirect() {
+  if (!relayUp || isDirect() || document.hidden || !window.RTCPeerConnection) return;
+  closeDirect();
+  const id = directId = Math.random().toString(36).slice(2, 12);
+  const conn = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  const ch = dc = conn.createDataChannel('remote', { ordered: true });
+  ch.onopen = () => { if (dc === ch) { rtt = null; ping(); render(); } };
+  ch.onclose = () => { if (dc === ch) { render(); retryDirect(3000); } };
+  ch.onmessage = e => { try { fromLaptop(JSON.parse(e.data)); } catch (err) {} };
+  conn.onconnectionstatechange = () => {
+    if (pc === conn && ['failed', 'disconnected'].includes(conn.connectionState)) { closeDirect(); render(); retryDirect(5000); }
+  };
+  await conn.setLocalDescription(await conn.createOffer());
+  // Send the offer once candidates are gathered (or after 2 s, whichever is first)
+  await new Promise(res => {
+    if (conn.iceGatheringState === 'complete') return res();
+    const t = setTimeout(res, 2000);
+    conn.addEventListener('icegatheringstatechange', () => { if (conn.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+  if (pc !== conn) return;
+  sendRelay({ t: 'offer', id, sdp: conn.localDescription.sdp });
+  retryDirect(15000); // if it never opens, try again later (the relay keeps working meanwhile)
+}
+function retryDirect(ms) { clearTimeout(directTimer); directTimer = setTimeout(() => { if (!isDirect()) startDirect(); }, ms); }
 
 // ---- status line ----
 function render() {
   const dot = $('dot'), st = $('status');
   dot.className = 'dot';
-  if (!relayUp) { dot.classList.add('wait'); st.textContent = 'Connecting…'; }
+  const ms = rtt != null ? ` · ${rtt} ms` : '';
+  if (isDirect()) { dot.classList.add('on'); st.textContent = 'Connected directly' + ms; }
+  else if (!relayUp) { dot.classList.add('wait'); st.textContent = 'Connecting…'; }
   else if (agentOnline === false || (agentOnline && Date.now() - lastPong > 15000 && lastPong)) {
     st.textContent = 'Laptop offline — is it on?';
   } else if (agentOnline) {
-    dot.classList.add('on'); st.textContent = 'Laptop connected' + (rtt != null ? ` · ${rtt} ms` : '');
+    dot.classList.add('on'); st.textContent = 'Connected via internet (slower)' + ms;
   } else { dot.classList.add('wait'); st.textContent = 'Looking for laptop…'; }
 }
 
@@ -219,45 +315,83 @@ async function open(buf) {
   } catch (e) { return null; }
 }
 
-// Sends go through one queue so they reach the laptop in order.
+// Relay sends go through one queue so they reach the laptop in order.
 let queue = Promise.resolve();
-function send(o) {
+function sendRelay(o) {
   if (!relayUp) return;
   queue = queue.then(() => seal(o)).then(p => client.publish(CMD, p, { qos: 0 })).catch(() => {});
+}
+// Prefer the direct link (instant, already encrypted by WebRTC); fall back to the relay.
+function send(o) {
+  if (isDirect()) { try { dc.send(JSON.stringify(o)); return; } catch (e) {} }
+  sendRelay(o);
+}
+
+// Replies from the laptop, by either path
+function fromLaptop(m) {
+  if (m.t === 'answer') {
+    if (pc && m.id === directId && pc.signalingState === 'have-local-offer') {
+      pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => {});
+    }
+    return;
+  }
+  if (m.typed) onTyped(m.typed, m.window);
+  if (m.pong && pings[m.pong]) {
+    rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
+    clockOffset = Math.round(m.ts - (Date.now() - rtt / 2)); // laptop clock minus ours
+  }
+  render();
 }
 
 async function start() {
   aesKey = await crypto.subtle.importKey('raw', unb64u(pairing.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  connectRelay();
+}
+function connectRelay() {
+  if (client) { try { client.end(true); } catch (e) {} relayUp = false; }
   client = mqtt.connect(BROKER, {
     clientId: 'pr-web-' + Math.random().toString(16).slice(2, 10),
     keepalive: 30, reconnectPeriod: 1500, connectTimeout: 10000, clean: true,
   });
-  client.on('connect', () => { relayUp = true; client.subscribe(STATUS); render(); ping(); });
-  client.on('close', () => { relayUp = false; render(); });
-  client.on('offline', () => { relayUp = false; render(); });
-  client.on('message', async (topic, payload) => {
+  const c = client;
+  c.on('connect', () => { if (client !== c) return; relayUp = true; relaySince = Date.now(); c.subscribe(STATUS); render(); ping(); });
+  c.on('close', () => { if (client !== c) return; relayUp = false; render(); });
+  c.on('offline', () => { if (client !== c) return; relayUp = false; render(); });
+  c.on('message', async (topic, payload) => {
+    if (client !== c) return;
     const m = await open(payload);
     if (!m) return;
+    const wasOnline = agentOnline;
     agentOnline = !!m.online;
-    if (m.typed) onTyped(m.typed, m.window);
-    if (m.pong && pings[m.pong]) {
-      rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
-      clockOffset = Math.round(m.ts - (Date.now() - rtt / 2)); // laptop clock minus ours
-    }
-    else if (m.online) lastPong = Date.now();
-    render();
+    if (m.online && !m.pong) lastPong = lastPong || Date.now();
+    fromLaptop(m);
+    if (agentOnline && !wasOnline) startDirect(); // laptop is there: try the fast path
   });
 }
 const pings = {};
+const deviceName = (/iPhone|iPad|Android|Windows|Macintosh|Linux/.exec(navigator.userAgent) || ['browser'])[0];
 function ping() {
-  if (!relayUp || document.hidden) return;
+  if (document.hidden || (!isDirect() && !relayUp)) return;
   const id = Math.random().toString(36).slice(2, 8);
   pings[id] = Date.now();
-  send({ t: 'ping', id });
+  if (isDirect()) send({ t: 'ping', id, ua: deviceName });
+  else sendRelay({ t: 'ping', id, ua: deviceName });
 }
-setInterval(() => { ping(); render(); }, 5000);
+setInterval(() => {
+  // Watchdog: a relay connection can look open but pass nothing. If the laptop
+  // hasn't answered for 12 s, start a fresh connection.
+  if (!document.hidden && relayUp && !isDirect() && Date.now() - Math.max(lastPong, relaySince) > 12000) {
+    relaySince = Date.now(); connectRelay();
+  }
+  ping(); render();
+}, 3000);
+window.__remoteState = () => ({ relayUp, agentOnline, rtt, direct: isDirect(),
+  pc: pc && pc.connectionState, ice: pc && pc.iceConnectionState, dc: dc && dc.readyState });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && client) { if (!client.connected) client.reconnect(); ping(); }
+  if (document.hidden) return;
+  if (client && !client.connected) client.reconnect();
+  ping();
+  if (!isDirect()) startDirect(); // iOS drops connections in the background
 });
 render();
 start();
@@ -284,7 +418,11 @@ function flush() {
   if (mx || my) { send({ t: 'm', x: mx, y: my }); accX -= mx; accY -= my; }
   if (Math.abs(accS) >= 0.05) { send({ t: 's', y: +accS.toFixed(2) }); accS = 0; }
 }
-function schedule() { if (!timer) timer = setTimeout(flush, 33); } // ~30 updates/s over the relay
+// Direct link: send every animation frame (~60/s, smooth). Relay: ~30/s.
+function schedule() {
+  if (timer) return;
+  timer = isDirect() ? requestAnimationFrame(flush) : setTimeout(flush, 33);
+}
 
 pad.addEventListener('pointerdown', e => {
   e.preventDefault();
@@ -348,7 +486,7 @@ function note(text, cls) { const n = $('txtNote'); n.textContent = text; n.class
 function sendText() {
   const v = $('txt').value;
   if (!v) return;
-  if (!relayUp || agentOnline === false) { note('Not sent: the laptop is not connected.', 'bad'); return; }
+  if (!isDirect() && (!relayUp || agentOnline === false)) { note('Not sent: the laptop is not connected.', 'bad'); return; }
   txtId = Math.random().toString(36).slice(2, 8);
   send({ t: 'txt', v, id: txtId });
   $('txt').value = '';

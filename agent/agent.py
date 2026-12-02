@@ -13,6 +13,7 @@ Usage:
   python  agent.py --new-key  forget all paired phones and make a new link
 """
 
+import asyncio
 import base64
 import json
 import logging
@@ -26,6 +27,9 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
+import aioice
+import aiortc.rtcicetransport
+from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pynput.keyboard import Controller as KeyboardController
@@ -37,6 +41,7 @@ from pynput.mouse import Controller as MouseController
 SITE_URL = os.environ.get("PHONE_REMOTE_SITE", "https://pocket-remote-cg.netlify.app")
 BROKER_HOST = "broker.emqx.io"
 BROKER_PORT = 8883  # MQTT over TLS
+STUN_URL = "stun:stun.l.google.com:19302"  # helps the direct link find a path
 MAX_AGE_MS = 120_000  # reject messages older than this (replay protection)
 
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PhoneRemote"
@@ -70,6 +75,19 @@ COMBOS = {
 }
 
 log = logging.getLogger("phone-remote")
+
+
+class _IPv4OnlyConnection(aioice.Connection):
+    """On Windows, sending on aioice's IPv6 sockets fails (WinError 10022), which
+    leaves the direct link stuck in the DTLS handshake. Phone and laptop on the
+    same Wi-Fi always reach each other over IPv4, so use only that."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs["use_ipv6"] = False
+        super().__init__(*args, **kwargs)
+
+
+aiortc.rtcicetransport.Connection = _IPv4OnlyConnection
 
 
 def b64u(data: bytes) -> str:
@@ -163,7 +181,10 @@ class Agent:
         self.status_topic = f"phoneremote/{self.channel}/s"
         self.seen = {}  # nonce -> time, to drop replayed messages
         self.last_reject = {}
+        self.last_ping_log = 0.0
         self.host = socket.gethostname()
+        self.loop = None
+        self.peers = {}  # session id -> RTCPeerConnection
 
         self.client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
@@ -214,6 +235,11 @@ class Agent:
     def status(self, online: bool) -> bytes:
         return self.seal({"ts": int(time.time() * 1000), "online": online, "host": self.host})
 
+    def reply_relay(self, obj: dict):
+        obj.update(ts=int(time.time() * 1000), online=True, host=self.host)
+        self.client.publish(self.status_topic, self.seal(obj), qos=0)
+
+    # -- relay callbacks (these run on paho's thread; hand work to the asyncio loop)
     def on_connect(self, client, userdata, flags, reason_code, properties):
         if reason_code.is_failure:
             log.warning("Relay refused connection: %s", reason_code)
@@ -229,29 +255,97 @@ class Agent:
         msg = self.open(message.payload)
         if msg is None:
             return
-        if msg.get("t") == "ping":
-            client.publish(self.status_topic, self.seal(
-                {"ts": int(time.time() * 1000), "online": True, "host": self.host,
-                 "pong": msg.get("id")}), qos=0)
+        if msg.get("t") == "offer":
+            fut = asyncio.run_coroutine_threadsafe(self.answer(msg), self.loop)
+            fut.add_done_callback(
+                lambda f: f.exception() and log.error("Direct link setup failed", exc_info=f.exception()))
+        else:
+            self.loop.call_soon_threadsafe(self.dispatch, msg, None)
+
+    # -- commands, from the relay (reply=None) or a direct link (reply=channel)
+    def dispatch(self, msg: dict, channel):
+        def reply(obj):
+            if channel is not None:
+                if channel.readyState == "open":
+                    channel.send(json.dumps(obj))
+            else:
+                self.reply_relay(obj)
+
+        t = msg.get("t")
+        via = "direct" if channel is not None else "relay"
+        if t == "ping":
+            now = time.time()
+            if now - self.last_ping_log > 60:  # show remotes in the log, once a minute
+                self.last_ping_log = now
+                log.info("Remote connected via %s (%s)", via, msg.get("ua", "?"))
+            reply({"pong": msg.get("id"), "ts": int(now * 1000)})
             return
+        if t not in ("m", "s"):  # moves and scrolls are too frequent to log
+            log.info("Command %s via %s", t if t != "k" else f"key {msg.get('k')}", via)
         try:
             handle(msg)
         except Exception:
             log.exception("Ignored bad command")
             return
-        if msg.get("t") == "txt":
+        if t == "txt":
             # Tell the page the text was typed, and into which window
             window = foreground_window_title()
             log.info("Typed %d characters into %r", len(str(msg.get("v", ""))), window)
-            client.publish(self.status_topic, self.seal(
-                {"ts": int(time.time() * 1000), "online": True, "host": self.host,
-                 "typed": msg.get("id"), "window": window}), qos=0)
+            reply({"typed": msg.get("id"), "window": window})
 
-    def run(self):
+    # -- direct link: WebRTC data channel, set up through the encrypted relay
+    async def answer(self, msg: dict):
+        sid = str(msg.get("id", ""))[:32]
+        log.info("Direct link requested (%s)", sid[:6])
+        old = self.peers.pop(sid, None)
+        if old:
+            await old.close()
+        while len(self.peers) >= 4:  # keep a few devices at most
+            _, oldest = self.peers.popitem()
+            await oldest.close()
+
+        pc = RTCPeerConnection(RTCConfiguration([RTCIceServer(urls=STUN_URL)]))
+        self.peers[sid] = pc
+
+        @pc.on("datachannel")
+        def on_datachannel(channel):
+            log.info("Direct link open (%s)", sid[:6])
+
+            @channel.on("message")
+            def on_dc_message(data):
+                try:
+                    self.dispatch(json.loads(data), channel)
+                except ValueError:
+                    pass
+
+        @pc.on("connectionstatechange")
+        async def on_state():
+            if pc.connectionState in ("failed", "closed"):
+                log.info("Direct link %s (%s)", pc.connectionState, sid[:6])
+                if self.peers.get(sid) is pc:
+                    del self.peers[sid]
+                await pc.close()
+
+        try:
+            await pc.setRemoteDescription(RTCSessionDescription(sdp=msg["sdp"], type="offer"))
+            await pc.setLocalDescription(await pc.createAnswer())  # waits for ICE gathering
+        except Exception:
+            log.exception("Could not set up direct link")
+            self.peers.pop(sid, None)
+            await pc.close()
+            return
+        self.reply_relay({"t": "answer", "id": sid, "sdp": pc.localDescription.sdp})
+
+    async def run_async(self):
+        self.loop = asyncio.get_running_loop()
         # "Offline" notice the relay publishes for us if we vanish
         self.client.will_set(self.status_topic, self.status(False), qos=1, retain=True)
         self.client.connect_async(BROKER_HOST, BROKER_PORT, keepalive=30)
-        self.client.loop_forever(retry_first_connection=True)
+        self.client.loop_start()  # relay runs on its own thread, reconnecting as needed
+        await asyncio.Event().wait()
+
+    def run(self):
+        asyncio.run(self.run_async())
 
 
 def single_instance():
@@ -271,6 +365,8 @@ def setup_logging(console: bool):
         handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(level=logging.INFO, handlers=handlers,
                         format="%(asctime)s %(levelname)s %(message)s")
+    for noisy in ("aiortc", "aioice"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 def main():

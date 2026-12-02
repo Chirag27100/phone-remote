@@ -3,12 +3,17 @@
 Control your Windows laptop's mouse, media keys and keyboard from your phone or another computer. It works over any network: Wi-Fi, mobile data or a different building.
 
 - **Web app** (`web/`): a static page hosted on Netlify. It has a touchpad, mouse buttons, media controls, arrow keys and a text box.
-- **Agent** (`agent/agent.py`): a small Python program that runs hidden on the laptop and starts when you sign in. It **opens no ports and runs no server**. It connects *out* to a public MQTT relay (`broker.emqx.io`) and waits for commands.
+- **Agent** (`agent/agent.py`): a small Python program that runs hidden on the laptop and starts when you sign in. It runs no server. It connects *out* to a public MQTT relay (`broker.emqx.io`) and waits for commands.
+- **Installable app (PWA)**: install it on iPhone (Share → Add to Home Screen), Android, or a laptop (the Install button in Chrome or Edge).
 
 ```
-phone browser ──wss──▶ MQTT relay ◀──tls── laptop agent ──▶ mouse / keyboard
-         (AES-256-GCM end-to-end encrypted; the relay only sees noise)
+            ┌──────── direct WebRTC link (same Wi-Fi: ~2–30 ms) ────────┐
+phone app ──┤                                                           ├──▶ laptop agent ──▶ mouse / keyboard
+            └── wss ──▶ MQTT relay ◀── tls ──  (setup + fallback, ~500 ms) ┘
+      relay messages are AES-256-GCM end-to-end encrypted; the direct link is DTLS-encrypted
 ```
+
+The relay introduces the two devices, then they switch to a direct peer-to-peer link. If no direct path exists, for example on a strict network, commands keep going through the relay. The status line shows which one is in use: **Connected directly** or **Connected via internet (slower)**.
 
 ## Set up (Windows laptop)
 
@@ -34,7 +39,9 @@ That's it. The agent now starts by itself each time you sign in.
 
 ## Notes
 
-- Commands pass through a public relay, so expect about 0.2–0.3 s of delay. That's fine for media keys and clicking. The cursor will feel a little behind your finger.
+- The first time the direct link starts, Windows may ask whether Python can use the network. Allow it on **Private networks**.
+- `cryptography` is pinned below 46 because aiortc's DTLS handshake hangs on OpenSSL 4. Without the pin, the direct link never opens.
+- Text you send is typed into whichever laptop window has focus. The remote shows which window that was.
 - Logs are in `%LOCALAPPDATA%\PhoneRemote\agent.log`.
 - `legacy-lan/` holds the original version, which only works on the same Wi-Fi.
 
