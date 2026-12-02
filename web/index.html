@@ -154,6 +154,9 @@
   #pad.active .glow { opacity:1; transition:opacity .05s; }
   #pad .hint { position:absolute; inset:auto 0 16px 0; text-align:center; font-size:13px; color:var(--faint); pointer-events:none; transition:opacity .3s; }
   #pad.used .hint { opacity:0; }
+  #pad .lat { position:absolute; top:10px; right:12px; font-size:12px; font-weight:500; color:var(--faint);
+    font-variant-numeric:tabular-nums; pointer-events:none; }
+  #pad .lat.warn { color:var(--warn); }
   #strip { grid-area:strip; border-radius:var(--r-lg); background:var(--surface); box-shadow:inset 0 0 0 1px var(--line);
     touch-action:none; display:flex; flex-direction:column; align-items:center; justify-content:space-between; padding:14px 0; color:var(--faint); }
   #strip .grip { flex:1; width:4px; margin:10px 0; border-radius:2px; background:repeating-linear-gradient(var(--line) 0 6px, transparent 6px 12px); }
@@ -467,7 +470,7 @@
   <main class="stage" id="stage">
     <!-- Touchpad -->
     <section class="mode m-pad" data-mode="pad" hidden>
-      <div id="pad"><div class="glow" id="glow"></div><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
+      <div id="pad"><div class="glow" id="glow"></div><div class="lat" id="lat" hidden></div><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
       <div id="strip" aria-label="Scroll strip"><svg class="ic"><use href="#i-up"/></svg><div class="grip"></div><svg class="ic"><use href="#i-down"/></svg></div>
       <div class="btns">
         <button class="key" id="lbtn">Left click</button>
@@ -567,6 +570,10 @@
     <div class="group">
       <label class="row"><span class="grow">Pointer speed</span>
         <input type="range" id="sens" min="0.5" max="4" step="0.1" value="1.6"></label>
+      <label class="row"><span class="grow">Speed boost<span class="sub">How much further fast flicks go</span></span>
+        <input type="range" id="boost" min="0" max="5" step="0.5" value="2.5"></label>
+      <label class="row"><span class="grow">Show response time<span class="sub">On the touchpad, while connected directly</span></span>
+        <input type="checkbox" class="switch" id="showLat" checked></label>
       <label class="row"><span class="grow">Scroll speed</span>
         <input type="range" id="scrollSpeed" min="0.3" max="3" step="0.1" value="1"></label>
       <label class="row"><span class="grow">Natural scrolling<span class="sub">Content follows your fingers, like on a phone</span></span>
@@ -752,11 +759,17 @@ let clockOffset = 0, relaySince = 0;
 // ---- direct link (WebRTC data channel), set up through the encrypted relay ----
 let pc = null, dc = null, directId = null, directTimer = null;
 const isDirect = () => dc && dc.readyState === 'open';
+// Fast lane: a second channel for pointer movement that never waits for or resends
+// lost packets. Each message carries running totals, so the next one covers a lost one.
+let fc = null, fastReady = false, laneStats = null;
+const lane = { k: '', n: 0, x: 0, y: 0, s: 0 };
+const isFast = () => fastReady && fc && fc.readyState === 'open';
 
 function closeDirect() {
+  try { fc && fc.close(); } catch (e) {}
   try { dc && dc.close(); } catch (e) {}
   try { pc && pc.close(); } catch (e) {}
-  pc = dc = null; directId = null;
+  pc = dc = fc = null; directId = null; fastReady = false; laneStats = null;
 }
 async function startDirect() {
   if (!relayUp || isDirect() || document.hidden || !window.RTCPeerConnection) return;
@@ -767,6 +780,15 @@ async function startDirect() {
   ch.onopen = () => { if (dc === ch) { rtt = null; ping(); render(); } };
   ch.onclose = () => { if (dc === ch) { render(); retryDirect(3000); } };
   ch.onmessage = e => { try { fromLaptop(JSON.parse(e.data)); } catch (err) {} };
+  const fast = fc = conn.createDataChannel('move', { ordered: false, maxRetransmits: 0 });
+  fast.onopen = () => { if (fc === fast) Object.assign(lane, { k: id, n: 0, x: 0, y: 0, s: 0 }); };
+  fast.onclose = () => { if (fc === fast) { fastReady = false; renderLat(); } };
+  fast.onmessage = e => {
+    if (fc !== fast) return;
+    let m; try { m = JSON.parse(e.data); } catch (err) { return; }
+    if (m.t === 'fast') fastReady = true;          // this laptop's agent understands the fast lane
+    else if (m.t === 'ms') { laneStats = m; renderLat(); }
+  };
   conn.onconnectionstatechange = () => {
     if (pc === conn && ['failed', 'disconnected'].includes(conn.connectionState)) { closeDirect(); render(); retryDirect(5000); }
   };
@@ -804,6 +826,25 @@ function render() {
   $('status').textContent = short;
   $('status2').textContent = long;
   $('statusSub').textContent = sub;
+  renderLat();
+}
+// Response-time readout on the touchpad: one-way time (half the round trip) and lost updates
+function renderLat() {
+  const el = $('lat');
+  if (!el) return;
+  const on = $('showLat').checked && isDirect() && rtt != null;
+  el.hidden = !on;
+  if (!on) return;
+  const oneWay = Math.max(1, Math.round(rtt / 2));
+  let text = `${oneWay} ms`;
+  let warn = oneWay > 25;
+  if (laneStats && laneStats.got > 20) {
+    const lost = laneStats.lost / (laneStats.got + laneStats.lost) * 100;
+    text += lost >= 0.1 ? ` · ${lost < 10 ? lost.toFixed(1) : Math.round(lost)}% lost` : ' · 0% lost';
+    warn = warn || lost > 5;
+  }
+  el.textContent = text;
+  el.classList.toggle('warn', warn);
 }
 
 // ---- encryption (AES-256-GCM, shared key from the link) ----
@@ -895,7 +936,8 @@ setInterval(() => {
   ping(); render();
 }, 3000);
 window.__remoteState = () => ({ relayUp, agentOnline, rtt, direct: isDirect(),
-  pc: pc && pc.connectionState, ice: pc && pc.iceConnectionState, dc: dc && dc.readyState });
+  pc: pc && pc.connectionState, ice: pc && pc.iceConnectionState, dc: dc && dc.readyState,
+  fast: isFast(), lane: { ...lane }, laneStats });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   if (client && !client.connected) client.reconnect();
@@ -906,13 +948,15 @@ render();
 start();
 
 // ================= settings =================
-const sens = $('sens'), scrollSpeed = $('scrollSpeed'), natural = $('natural');
-for (const [el, key] of [[sens, 'sens'], [scrollSpeed, 'scrollSpeed']]) {
+const sens = $('sens'), boost = $('boost'), scrollSpeed = $('scrollSpeed'), natural = $('natural'), showLat = $('showLat');
+for (const [el, key] of [[sens, 'sens'], [boost, 'boost'], [scrollSpeed, 'scrollSpeed']]) {
   const v = store.get(key); if (v) el.value = v;
   el.addEventListener('input', () => store.set(key, el.value));
 }
 natural.checked = store.get('natural') !== '0';
 natural.addEventListener('change', () => store.set('natural', natural.checked ? '1' : '0'));
+showLat.checked = store.get('showLat') !== '0';
+showLat.addEventListener('change', () => { store.set('showLat', showLat.checked ? '1' : '0'); renderLat(); });
 
 const sheet = $('sheet');
 const openSheet = () => { render(); if (sheet.showModal) sheet.showModal(); else sheet.setAttribute('open', ''); };
@@ -1083,16 +1127,52 @@ function centroid() {
   for (const p of pointers.values()) { x += p.x; y += p.y; }
   return { x: x / pointers.size, y: y / pointers.size };
 }
+function sendLane() {
+  if (fc.bufferedAmount > 16384) return; // never queue up stale movement
+  try { fc.send(JSON.stringify({ t: 'M', k: lane.k, n: lane.n, x: lane.x, y: lane.y, s: lane.s })); } catch (e) {}
+}
 function flush() {
-  timer = null;
+  timer = null; // a frame still scheduled will just find nothing left to send
   const mx = Math.trunc(accX), my = Math.trunc(accY);
+  if (isFast()) {
+    const si = Math.trunc(accS * 100); // scroll in hundredths of a notch
+    if (mx || my || si) {
+      accX -= mx; accY -= my; accS -= si / 100;
+      lane.x += mx; lane.y += my; lane.s += si; lane.n++;
+      sendLane();
+    }
+    return;
+  }
   if (mx || my) { send({ t: 'm', x: mx, y: my }); accX -= mx; accY -= my; }
   if (Math.abs(accS) >= 0.05) { send({ t: 's', y: +accS.toFixed(2) }); accS = 0; }
 }
-// Direct link: send every animation frame (~60/s, smooth). Relay: ~30/s.
+// Clicks and keys carry the latest totals, so they never land before a lost movement.
+const synced = o => (isFast() && lane.n ? Object.assign(o, { mv: [lane.k, lane.n, lane.x, lane.y, lane.s] }) : o);
+// Direct link: send every animation frame. Relay: ~30/s.
 function schedule() {
+  keepAwake();
   if (timer) return;
   timer = isDirect() ? requestAnimationFrame(flush) : setTimeout(flush, 33);
+}
+// While a finger is on the pad (and briefly after), repeat the latest totals every
+// 40 ms. That keeps both Wi-Fi radios from dozing between movements and recovers a
+// lost final update within 40 ms.
+let awakeUntil = 0, awakeTimer = null;
+function keepAwake() {
+  awakeUntil = performance.now() + 400;
+  if (awakeTimer || !isFast()) return;
+  awakeTimer = setInterval(() => {
+    const busy = pointers.size > 0 || stripY != null;
+    if (!isFast() || (!busy && performance.now() > awakeUntil)) { clearInterval(awakeTimer); awakeTimer = null; return; }
+    if (busy) awakeUntil = performance.now() + 400;
+    sendLane();
+  }, 40);
+}
+// Speed curve from real finger speed (px per ms): slow = precise, fast flick = far.
+let vel = 0, lastT = 0;
+function gain(v) {
+  const t = Math.min(1, Math.max(0, (v - 0.08) / 1.4));
+  return parseFloat(sens.value) * (1 + parseFloat(boost.value) * t * t * (3 - 2 * t));
 }
 const scrollBy = dy => { accS += dy * 0.06 * parseFloat(scrollSpeed.value) * (natural.checked ? 1 : -1); schedule(); };
 function moveGlow(e) {
@@ -1107,22 +1187,39 @@ pad.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   maxPts = Math.max(maxPts, pointers.size);
   last = centroid();
+  lastT = e.timeStamp; vel = 0;
   moveGlow(e);
   pad.classList.add('active', 'used');
+  keepAwake();
 });
 pad.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) return;
   e.preventDefault();
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  const c = centroid();
-  const dx = c.x - last.x, dy = c.y - last.y;
-  last = c;
-  moved += Math.abs(dx) + Math.abs(dy);
   moveGlow(e);
   if (pointers.size === 1) {
-    const f = parseFloat(sens.value) * (1 + Math.min(Math.hypot(dx, dy), 40) * 0.07); // acceleration
-    accX += dx * f; accY += dy * f; schedule();
-  } else scrollBy(dy);
+    // Use every touch sample since the last event, not just the latest one
+    const samples = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
+    for (const s of samples) {
+      const dx = s.clientX - last.x, dy = s.clientY - last.y;
+      const dt = Math.max(1, s.timeStamp - lastT);
+      last = { x: s.clientX, y: s.clientY }; lastT = s.timeStamp;
+      if (!dx && !dy) continue;
+      moved += Math.abs(dx) + Math.abs(dy);
+      vel = vel * 0.5 + (Math.hypot(dx, dy) / dt) * 0.5;
+      const f = gain(vel);
+      accX += dx * f; accY += dy * f;
+    }
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    last = { x: e.clientX, y: e.clientY };
+    schedule();
+    return;
+  }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const c = centroid();
+  const dy = c.y - last.y;
+  moved += Math.abs(c.x - last.x) + Math.abs(dy);
+  last = c; lastT = e.timeStamp;
+  scrollBy(dy);
 });
 function pointerEnd(e) {
   if (!pointers.delete(e.pointerId)) return;
@@ -1130,14 +1227,14 @@ function pointerEnd(e) {
     pad.classList.remove('active');
     if (performance.now() - startT < 250 && moved < 12) {
       flush();
-      send({ t: 'c', b: maxPts >= 2 ? 'r' : 'l' });
+      send(synced({ t: 'c', b: maxPts >= 2 ? 'r' : 'l' }));
     }
-  } else last = centroid(); // no jump when one finger lifts
+  } else { last = centroid(); lastT = e.timeStamp; } // no jump when one finger lifts
 }
 pad.addEventListener('pointerup', pointerEnd);
 pad.addEventListener('pointercancel', pointerEnd);
 pad.addEventListener('wheel', e => { e.preventDefault(); accS -= e.deltaY / 100; schedule(); }, { passive: false });
-pad.addEventListener('contextmenu', e => { e.preventDefault(); flush(); send({ t: 'c', b: 'r' }); });
+pad.addEventListener('contextmenu', e => { e.preventDefault(); flush(); send(synced({ t: 'c', b: 'r' })); });
 
 // Scroll strip: one finger, smooth scrolling
 const strip = $('strip');
@@ -1151,11 +1248,11 @@ strip.addEventListener('pointercancel', stripEnd);
 // Mouse buttons (hold Left click while moving on the pad to drag)
 const lbtn = $('lbtn');
 let lHeld = false, lDownAt = 0;
-lbtn.addEventListener('pointerdown', e => { e.preventDefault(); lbtn.setPointerCapture(e.pointerId); lHeld = true; lDownAt = Date.now(); lbtn.classList.add('down'); flush(); send({ t: 'd' }); });
-const lUp = () => { if (!lHeld) return; lHeld = false; lbtn.classList.remove('down'); flush(); send({ t: 'u' }); };
+lbtn.addEventListener('pointerdown', e => { e.preventDefault(); lbtn.setPointerCapture(e.pointerId); lHeld = true; lDownAt = Date.now(); lbtn.classList.add('down'); flush(); send(synced({ t: 'd' })); });
+const lUp = () => { if (!lHeld) return; lHeld = false; lbtn.classList.remove('down'); flush(); send(synced({ t: 'u' })); };
 lbtn.addEventListener('pointerup', lUp);
 lbtn.addEventListener('pointercancel', lUp);
-$('rbtn').addEventListener('click', () => { flush(); send({ t: 'c', b: 'r' }); });
+$('rbtn').addEventListener('click', () => { flush(); send(synced({ t: 'c', b: 'r' })); });
 
 // ================= keys (tap, or hold to repeat where it makes sense) =================
 $$('[data-k]').forEach(b => {

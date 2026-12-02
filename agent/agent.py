@@ -39,6 +39,7 @@ from pynput.mouse import Button
 from pynput.mouse import Controller as MouseController
 
 import windows as winapps  # open apps and browser tabs (agent/windows.py)
+from pointer import Lane, Mover  # smooth cursor + the fast movement lane (agent/pointer.py)
 
 APPS_COMMANDS = ("wins", "focus", "tab", "icon")
 
@@ -131,8 +132,9 @@ def pairing_link(cfg: dict) -> str:
 
 
 # ---- input ------------------------------------------------------------------
-mouse = MouseController()
+mouse = MouseController()  # clicks
 kb = KeyboardController()
+mover = Mover()  # cursor movement and scrolling
 
 
 def tap(key):
@@ -156,11 +158,14 @@ def foreground_window_title() -> str:
 
 def handle(msg: dict):
     t = msg.get("t")
-    if t == "m":  # relative move
-        mouse.move(int(msg.get("x", 0)), int(msg.get("y", 0)))
-    elif t == "s":  # scroll, wheel notches
-        mouse.scroll(float(msg.get("x", 0)), float(msg.get("y", 0)))
-    elif t == "c":  # click
+    if t == "m":  # relative move (relay, or a page without the fast lane)
+        mover.move(int(msg.get("x", 0)), int(msg.get("y", 0)))
+        return
+    if t == "s":  # scroll, wheel notches
+        mover.scroll(float(msg.get("y", 0)), float(msg.get("x", 0)))
+        return
+    mover.flush()  # clicks and keys land where the cursor was meant to be
+    if t == "c":  # click
         btn = Button.right if msg.get("b") == "r" else Button.left
         mouse.click(btn, max(1, min(int(msg.get("n", 1)), 3)))
     elif t == "d":
@@ -201,6 +206,7 @@ class Agent:
         # Open-apps work blocks (UI Automation is COM), so it gets its own thread
         self.apps_pool = ThreadPoolExecutor(1, thread_name_prefix="apps", initializer=self._apps_init)
         self.exe_paths = {}  # exe name -> full path, for icons
+        self.lanes = {}  # fast-lane id -> pointer.Lane
 
         self.client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
@@ -303,6 +309,13 @@ class Agent:
             return
         if t not in ("m", "s"):  # moves and scrolls are too frequent to log
             log.info("Command %s via %s", t if t != "k" else f"key {msg.get('k')}", via)
+        # Clicks carry the fast lane's latest totals, in case that packet was lost
+        mv = msg.get("mv")
+        if isinstance(mv, list) and len(mv) == 5:
+            try:
+                self.lane(str(mv[0])).apply(*(int(v) for v in mv[1:]))
+            except (TypeError, ValueError):
+                pass
         try:
             handle(msg)
         except Exception:
@@ -354,6 +367,44 @@ class Agent:
             result = {"appsError": "Couldn't read the laptop's open apps."}
         reply(result)
 
+    # -- fast lane: a second, unordered data channel that never waits for or resends
+    #    lost packets. It only carries pointer totals (see pointer.Lane).
+    def lane(self, key: str) -> Lane:
+        lane = self.lanes.get(key)
+        if lane is None:
+            if len(self.lanes) > 8:
+                self.lanes.pop(next(iter(self.lanes)))
+            lane = self.lanes[key] = Lane(mover)
+        return lane
+
+    def fast_lane(self, channel):
+        state = {"sent": 0.0}
+
+        def stats(lane):
+            now = time.monotonic()
+            if now - state["sent"] >= 1 and channel.readyState == "open":
+                state["sent"] = now
+                channel.send(json.dumps({"t": "ms", "got": lane.received, "lost": lane.lost, "late": lane.late}))
+
+        @channel.on("message")
+        def on_move(data):
+            try:
+                m = json.loads(data)
+                if m.get("t") != "M":
+                    return
+                lane = self.lane(str(m["k"]))
+                lane.apply(int(m["n"]), int(m["x"]), int(m["y"]), int(m.get("s", 0)))
+                stats(lane)
+            except (ValueError, KeyError, TypeError):
+                pass
+
+        @channel.on("open")
+        def hello():
+            channel.send(json.dumps({"t": "fast", "v": 1}))
+
+        if channel.readyState == "open":
+            hello()
+
     # -- direct link: WebRTC data channel, set up through the encrypted relay
     async def answer(self, msg: dict):
         sid = str(msg.get("id", ""))[:32]
@@ -370,6 +421,9 @@ class Agent:
 
         @pc.on("datachannel")
         def on_datachannel(channel):
+            if channel.label == "move":
+                self.fast_lane(channel)
+                return
             log.info("Direct link open (%s)", sid[:6])
 
             @channel.on("message")
