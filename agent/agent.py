@@ -445,9 +445,13 @@ class Agent:
         old = self.peers.pop(sid, None)
         if old:
             await old.close()
-        while len(self.peers) >= 4:  # keep a few devices at most
-            _, oldest = self.peers.popitem()
-            await oldest.close()
+        while len(self.peers) >= 6:  # keep a few devices at most
+            # Make room by dropping a link that isn't working (a phone that went
+            # away, an attempt that never connected), else the oldest one - never
+            # a newer working link, or two devices end up knocking each other off.
+            victim = next((k for k, p in self.peers.items() if p.connectionState != "connected"),
+                          next(iter(self.peers)))
+            await self.peers.pop(victim).close()
 
         pc = RTCPeerConnection(RTCConfiguration([RTCIceServer(urls=STUN_URL)]))
         self.peers[sid] = pc
@@ -466,6 +470,26 @@ class Agent:
                 except ValueError:
                     pass
 
+        def summary(sdp: str) -> str:
+            """Kinds of network addresses in an offer/answer, e.g. 'host(mdns) x2, srflx x1'."""
+            kinds = {}
+            for line in sdp.splitlines():
+                if line.startswith("a=candidate:"):
+                    parts = line.split()
+                    typ = parts[parts.index("typ") + 1] if "typ" in parts else "?"
+                    if parts[2].lower() != "udp":
+                        typ += "/tcp"
+                    elif parts[4].endswith(".local"):
+                        typ += "(mdns)"
+                    kinds[typ] = kinds.get(typ, 0) + 1
+            return ", ".join(f"{k} x{v}" for k, v in kinds.items()) or "none"
+
+        log.info("Direct link offer (%s): %s", sid[:6], summary(msg.get("sdp", "")))
+
+        @pc.on("iceconnectionstatechange")
+        async def on_ice():
+            log.info("Direct link network check %s (%s)", pc.iceConnectionState, sid[:6])
+
         @pc.on("connectionstatechange")
         async def on_state():
             if pc.connectionState in ("failed", "closed"):
@@ -482,6 +506,7 @@ class Agent:
             self.peers.pop(sid, None)
             await pc.close()
             return
+        log.info("Direct link answer (%s): %s", sid[:6], summary(pc.localDescription.sdp))
         self.reply_relay({"t": "answer", "id": sid, "sdp": pc.localDescription.sdp})
 
     async def run_async(self):

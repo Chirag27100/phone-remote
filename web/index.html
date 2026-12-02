@@ -1323,7 +1323,8 @@ function gpQuery() { if (isFast()) try { fc.send(JSON.stringify({ t: 'gpq' })); 
 function renderGp() {
   const el = $('gpStatus'), start = $('gpStart');
   let cls = 'bad', text;
-  if (!isDirect()) text = 'Connect on the same Wi-Fi as the laptop. The controller needs the direct link.';
+  if (!isDirect() && pc && ['new', 'connecting'].includes(pc.connectionState)) { cls = ''; text = 'Setting up the direct link…'; }
+  else if (!isDirect()) text = 'Connect on the same Wi-Fi as the laptop. The controller needs the direct link.';
   else if (!isFast()) text = 'Update the laptop helper (run install.bat again) to use the controller.';
   else if (gpReady === null) { cls = ''; text = 'Checking the laptop…'; }
   else if (gpReady === true) { cls = 'ok'; text = 'Ready. The laptop has a PS4 controller plugged in.'; }
