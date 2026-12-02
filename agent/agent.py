@@ -40,6 +40,7 @@ from pynput.mouse import Controller as MouseController
 
 import windows as winapps  # open apps and browser tabs (agent/windows.py)
 from pointer import Lane, Mover  # smooth cursor + the fast movement lane (agent/pointer.py)
+from gamepad import Gamepad  # virtual PS4 controller for Game mode (agent/gamepad.py)
 
 APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
 
@@ -207,6 +208,7 @@ class Agent:
         self.apps_pool = ThreadPoolExecutor(1, thread_name_prefix="apps", initializer=self._apps_init)
         self.exe_paths = {}  # exe name -> full path, for icons
         self.lanes = {}  # fast-lane id -> pointer.Lane
+        self.gamepad = Gamepad(log)
 
         self.client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
@@ -384,7 +386,7 @@ class Agent:
         return lane
 
     def fast_lane(self, channel):
-        state = {"sent": 0.0}
+        state = {"sent": 0.0, "gp": None, "gp_err": None}
 
         def stats(lane):
             now = time.monotonic()
@@ -392,17 +394,42 @@ class Agent:
                 state["sent"] = now
                 channel.send(json.dumps({"t": "ms", "got": lane.received, "lost": lane.lost, "late": lane.late}))
 
+        def gamepad_status():
+            err = self.gamepad.available()
+            if channel.readyState == "open":
+                channel.send(json.dumps({"t": "gp", "ok": err is None, "err": err}))
+            return err
+
         @channel.on("message")
         def on_move(data):
             try:
                 m = json.loads(data)
-                if m.get("t") != "M":
+                t = m.get("t")
+                if t == "G":  # game controller state
+                    key = str(m.get("k", ""))
+                    if state.get("gp") != key:  # first state from this phone: say if it works
+                        state["gp"] = key
+                        state["gp_err"] = gamepad_status()
+                        log.info("Game mode started (%s)", "controller ready" if not state["gp_err"] else state["gp_err"])
+                    if not state["gp_err"]:
+                        self.gamepad.apply(key, m)
+                    return
+                if t == "gpq":  # page asks whether the controller can work
+                    state["gp_err"] = gamepad_status()
+                    return
+                if t != "M":
                     return
                 lane = self.lane(str(m["k"]))
                 lane.apply(int(m["n"]), int(m["x"]), int(m["y"]), int(m.get("s", 0)))
                 stats(lane)
             except (ValueError, KeyError, TypeError):
                 pass
+            except Exception:
+                log.exception("Game controller update failed")
+
+        @channel.on("close")
+        def on_close():
+            self.gamepad.release()
 
         @channel.on("open")
         def hello():
