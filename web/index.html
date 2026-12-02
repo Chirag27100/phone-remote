@@ -53,6 +53,9 @@
   .kbd input { background:var(--card2); color:var(--fg); border:0; border-radius:14px; padding:0 14px; min-width:0;
     font-size:16px; height:46px; -webkit-user-select:text; user-select:text; font-family:inherit; }
   .kbd button.b { height:46px; padding:0 18px; }
+  .kbd { margin:0; }
+  .note { font-size:12.5px; color:var(--dim); min-height:17px; padding:0 4px; line-height:1.35; }
+  .note.ok { color:var(--ok); } .note.bad { color:var(--warn); }
 
   /* ---------- pairing panel ---------- */
   #pair { width:300px; flex:none; padding:24px 0; display:flex; flex-direction:column; gap:12px; }
@@ -130,10 +133,11 @@
       <button class="b" data-k="space">Space</button>
       <button class="b" data-k="enter">Enter</button>
     </div>
-    <div class="kbd">
-      <input id="txt" placeholder="Type to send to laptop…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-      <button class="b" id="sendTxt">Send</button>
-    </div>
+    <form class="kbd" id="txtForm" autocomplete="off">
+      <input id="txt" placeholder="Type to send to laptop…" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <button class="b" id="sendTxt" type="submit">Send</button>
+    </form>
+    <div id="txtNote" class="note">Text is typed wherever the laptop's cursor is. Click a text box on the laptop first.</div>
   </main>
 
   <aside id="pair">
@@ -184,6 +188,7 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 const aad = enc.encode(pairing.channel);
 const CMD = `phoneremote/${pairing.channel}/c`, STATUS = `phoneremote/${pairing.channel}/s`;
 let aesKey = null, client = null, relayUp = false, agentOnline = null, lastPong = 0, rtt = null;
+let onTyped = () => {};
 
 // ---- status line ----
 function render() {
@@ -233,6 +238,7 @@ async function start() {
     const m = await open(payload);
     if (!m) return;
     agentOnline = !!m.online;
+    if (m.typed) onTyped(m.typed, m.window);
     if (m.pong && pings[m.pong]) { rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now(); }
     else if (m.online) lastPong = Date.now();
     render();
@@ -329,9 +335,29 @@ $('rbtn').addEventListener('click', () => { flush(); send({ t: 'c', b: 'r' }); }
 document.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => send({ t: 'k', k: b.dataset.k })));
 
 // ---- typing ----
-function sendText() { const v = $('txt').value; if (v) { send({ t: 'txt', v }); $('txt').value = ''; } }
-$('sendTxt').addEventListener('click', sendText);
-$('txt').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendText(); } });
+// On a laptop/desktop this page usually runs on the very computer it controls:
+// the text would be typed back into this page, so explain that.
+const onComputer = matchMedia('(hover: hover) and (pointer: fine)').matches;
+if (onComputer) $('txtNote').textContent = 'For your phone: text is typed into the laptop window that has focus. On this laptop itself, just type normally.';
+let txtTimer = null, txtId = null;
+function note(text, cls) { const n = $('txtNote'); n.textContent = text; n.className = 'note' + (cls ? ' ' + cls : ''); }
+function sendText() {
+  const v = $('txt').value;
+  if (!v) return;
+  if (!relayUp || agentOnline === false) { note('Not sent: the laptop is not connected.', 'bad'); return; }
+  txtId = Math.random().toString(36).slice(2, 8);
+  send({ t: 'txt', v, id: txtId });
+  $('txt').value = '';
+  note('Sending…');
+  clearTimeout(txtTimer);
+  txtTimer = setTimeout(() => note('No reply from the laptop. Is it awake, and is the agent updated? (run install.bat)', 'bad'), 4000);
+}
+onTyped = (id, win) => {
+  if (id !== txtId) return;
+  clearTimeout(txtTimer);
+  note(win ? `Typed into “${win}” on the laptop` : 'Typed on the laptop', 'ok');
+};
+$('txtForm').addEventListener('submit', e => { e.preventDefault(); sendText(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 // ---- pairing panel ----

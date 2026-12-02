@@ -109,6 +109,20 @@ def tap(key):
     kb.release(key)
 
 
+def foreground_window_title() -> str:
+    """Title of the window that has keyboard focus (where typed text goes)."""
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, buf, 256)
+        return buf.value[:80]
+    except Exception:
+        return ""
+
+
 def handle(msg: dict):
     t = msg.get("t")
     if t == "m":  # relative move
@@ -209,6 +223,14 @@ class Agent:
             handle(msg)
         except Exception:
             log.exception("Ignored bad command")
+            return
+        if msg.get("t") == "txt":
+            # Tell the page the text was typed, and into which window
+            window = foreground_window_title()
+            log.info("Typed %d characters into %r", len(str(msg.get("v", ""))), window)
+            client.publish(self.status_topic, self.seal(
+                {"ts": int(time.time() * 1000), "online": True, "host": self.host,
+                 "typed": msg.get("id"), "window": window}), qos=0)
 
     def run(self):
         # "Offline" notice the relay publishes for us if we vanish
