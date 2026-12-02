@@ -1,0 +1,262 @@
+"""
+Phone Remote agent - the tiny background program that lets the Phone Remote
+web app (hosted on Netlify) move this laptop's mouse and press keys.
+
+It opens no port and runs no server. It connects *out* to a public MQTT relay
+and listens on a private channel. Every message is end-to-end encrypted with
+AES-256-GCM using a key that only lives on this laptop and inside your pairing
+link (in the part after '#', which browsers never send to any server).
+
+Usage:
+  pythonw agent.py            run in the background (what auto-start uses)
+  python  agent.py --pair     print/open the pairing link
+  python  agent.py --new-key  forget all paired phones and make a new link
+"""
+
+import base64
+import json
+import logging
+import os
+import secrets
+import socket
+import sys
+import time
+import webbrowser
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+import paho.mqtt.client as mqtt
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pynput.keyboard import Controller as KeyboardController
+from pynput.keyboard import Key
+from pynput.mouse import Button
+from pynput.mouse import Controller as MouseController
+
+# ---- settings ---------------------------------------------------------------
+SITE_URL = os.environ.get("PHONE_REMOTE_SITE", "https://pocket-remote-cg.netlify.app")
+BROKER_HOST = "broker.emqx.io"
+BROKER_PORT = 8883  # MQTT over TLS
+MAX_AGE_MS = 20_000  # reject messages older than this (replay protection)
+
+DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PhoneRemote"
+CONFIG_FILE = DATA_DIR / "config.json"
+LOG_FILE = DATA_DIR / "agent.log"
+LOCK_PORT = 47613  # localhost-only socket used to keep a single copy running
+
+# ---- keys the web app may press ---------------------------------------------
+KEYS = {
+    "playpause": Key.media_play_pause,
+    "next": Key.media_next,
+    "prev": Key.media_previous,
+    "volup": Key.media_volume_up,
+    "voldown": Key.media_volume_down,
+    "mute": Key.media_volume_mute,
+    "left": Key.left,
+    "right": Key.right,
+    "up": Key.up,
+    "down": Key.down,
+    "space": Key.space,
+    "enter": Key.enter,
+    "esc": Key.esc,
+    "backspace": Key.backspace,
+    "tab": Key.tab,
+    "f": "f",  # fullscreen in YouTube / VLC / Netflix / most players
+}
+COMBOS = {
+    "alttab": ([Key.alt], Key.tab),
+    "showdesktop": ([Key.cmd], "d"),
+    "closetab": ([Key.ctrl], "w"),
+}
+
+log = logging.getLogger("phone-remote")
+
+
+def b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def unb64u(s: str) -> bytes:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+# ---- config -----------------------------------------------------------------
+def load_config(new_key: bool = False) -> dict:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    cfg = {}
+    if CONFIG_FILE.exists() and not new_key:
+        try:
+            cfg = json.loads(CONFIG_FILE.read_text())
+        except (OSError, ValueError):
+            cfg = {}
+    if not cfg.get("channel") or not cfg.get("key"):
+        cfg = {"channel": secrets.token_hex(12), "key": b64u(secrets.token_bytes(32))}
+        CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
+    return cfg
+
+
+def pairing_link(cfg: dict) -> str:
+    return f"{SITE_URL}/#{cfg['channel']}.{cfg['key']}"
+
+
+# ---- input ------------------------------------------------------------------
+mouse = MouseController()
+kb = KeyboardController()
+
+
+def tap(key):
+    kb.press(key)
+    kb.release(key)
+
+
+def handle(msg: dict):
+    t = msg.get("t")
+    if t == "m":  # relative move
+        mouse.move(int(msg.get("x", 0)), int(msg.get("y", 0)))
+    elif t == "s":  # scroll, wheel notches
+        mouse.scroll(float(msg.get("x", 0)), float(msg.get("y", 0)))
+    elif t == "c":  # click
+        btn = Button.right if msg.get("b") == "r" else Button.left
+        mouse.click(btn, max(1, min(int(msg.get("n", 1)), 3)))
+    elif t == "d":
+        mouse.press(Button.left)
+    elif t == "u":
+        mouse.release(Button.left)
+    elif t == "k":
+        name = msg.get("k")
+        if name in KEYS:
+            tap(KEYS[name])
+        elif name in COMBOS:
+            mods, key = COMBOS[name]
+            for m in mods:
+                kb.press(m)
+            tap(key)
+            for m in reversed(mods):
+                kb.release(m)
+    elif t == "txt":
+        text = str(msg.get("v", ""))[:500]
+        if text:
+            kb.type(text)
+
+
+# ---- relay ------------------------------------------------------------------
+class Agent:
+    def __init__(self, cfg: dict):
+        self.channel = cfg["channel"]
+        self.aad = self.channel.encode()
+        self.aes = AESGCM(unb64u(cfg["key"]))
+        self.cmd_topic = f"phoneremote/{self.channel}/c"
+        self.status_topic = f"phoneremote/{self.channel}/s"
+        self.seen = {}  # nonce -> time, to drop replayed messages
+        self.host = socket.gethostname()
+
+        self.client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2,
+            client_id="pr-agent-" + secrets.token_hex(6),
+        )
+        self.client.tls_set()
+        self.client.reconnect_delay_set(min_delay=1, max_delay=30)
+        self.client.on_connect = self.on_connect
+        self.client.on_disconnect = self.on_disconnect
+        self.client.on_message = self.on_message
+
+    def seal(self, obj: dict) -> bytes:
+        nonce = secrets.token_bytes(12)
+        return nonce + self.aes.encrypt(nonce, json.dumps(obj).encode(), self.aad)
+
+    def open(self, payload: bytes):
+        if len(payload) < 12 + 16:
+            return None
+        nonce = payload[:12]
+        try:
+            msg = json.loads(self.aes.decrypt(nonce, payload[12:], self.aad))
+        except (InvalidTag, ValueError):
+            return None
+        now = time.time() * 1000
+        if abs(now - float(msg.get("ts", 0))) > MAX_AGE_MS:
+            return None
+        if nonce in self.seen:
+            return None
+        self.seen[nonce] = now
+        if len(self.seen) > 5000:
+            self.seen = {n: t for n, t in self.seen.items() if now - t < MAX_AGE_MS}
+        return msg
+
+    def status(self, online: bool) -> bytes:
+        return self.seal({"ts": int(time.time() * 1000), "online": online, "host": self.host})
+
+    def on_connect(self, client, userdata, flags, reason_code, properties):
+        if reason_code.is_failure:
+            log.warning("Relay refused connection: %s", reason_code)
+            return
+        log.info("Connected to relay")
+        client.subscribe(self.cmd_topic, qos=0)
+        client.publish(self.status_topic, self.status(True), qos=1, retain=True)
+
+    def on_disconnect(self, client, userdata, flags, reason_code, properties):
+        log.info("Disconnected from relay (%s), retrying", reason_code)
+
+    def on_message(self, client, userdata, message):
+        msg = self.open(message.payload)
+        if msg is None:
+            return
+        if msg.get("t") == "ping":
+            client.publish(self.status_topic, self.seal(
+                {"ts": int(time.time() * 1000), "online": True, "host": self.host,
+                 "pong": msg.get("id")}), qos=0)
+            return
+        try:
+            handle(msg)
+        except Exception:
+            log.exception("Ignored bad command")
+
+    def run(self):
+        # "Offline" notice the relay publishes for us if we vanish
+        self.client.will_set(self.status_topic, self.status(False), qos=1, retain=True)
+        self.client.connect_async(BROKER_HOST, BROKER_PORT, keepalive=30)
+        self.client.loop_forever(retry_first_connection=True)
+
+
+def single_instance():
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", LOCK_PORT))
+    except OSError:
+        return None
+    s.listen(1)
+    return s
+
+
+def setup_logging(console: bool):
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    handlers = [RotatingFileHandler(LOG_FILE, maxBytes=200_000, backupCount=1, encoding="utf-8")]
+    if console and sys.stdout:
+        handlers.append(logging.StreamHandler(sys.stdout))
+    logging.basicConfig(level=logging.INFO, handlers=handlers,
+                        format="%(asctime)s %(levelname)s %(message)s")
+
+
+def main():
+    args = set(sys.argv[1:])
+    if "--pair" in args or "--new-key" in args:
+        cfg = load_config(new_key="--new-key" in args)
+        link = pairing_link(cfg)
+        print("\nYour Phone Remote link (keep it private - it controls this laptop):\n")
+        print("  " + link + "\n")
+        if "--no-browser" not in args:
+            print("It is opening in your browser now. Scan the QR code it shows with your phone.\n")
+            webbrowser.open(link)
+        return
+
+    setup_logging(console=sys.stdout is not None)
+    lock = single_instance()
+    if lock is None:
+        log.info("Agent already running; exiting")
+        return
+    cfg = load_config()
+    log.info("Agent starting, channel %s...", cfg["channel"][:6])
+    Agent(cfg).run()
+
+
+if __name__ == "__main__":
+    main()
