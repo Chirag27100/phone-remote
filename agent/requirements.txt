@@ -1,6 +1,7 @@
 paho-mqtt>=2.1
 pynput>=1.7.6
 aiortc>=1.9
+uiautomation>=2.0  # reads browser tabs for the Apps panel
 # aiortc's DTLS handshake hangs with OpenSSL 4 (bundled from cryptography 46 on),
 # which silently breaks the direct link. Stay on the OpenSSL 3 line.
 cryptography>=44,<46

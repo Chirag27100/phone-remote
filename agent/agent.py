@@ -23,6 +23,7 @@ import socket
 import sys
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -36,6 +37,10 @@ from pynput.keyboard import Controller as KeyboardController
 from pynput.keyboard import Key
 from pynput.mouse import Button
 from pynput.mouse import Controller as MouseController
+
+import windows as winapps  # open apps and browser tabs (agent/windows.py)
+
+APPS_COMMANDS = ("wins", "focus", "tab", "icon")
 
 # ---- settings ---------------------------------------------------------------
 SITE_URL = os.environ.get("PHONE_REMOTE_SITE", "https://pocket-remote-cg.netlify.app")
@@ -193,6 +198,9 @@ class Agent:
         self.host = socket.gethostname()
         self.loop = None
         self.peers = {}  # session id -> RTCPeerConnection
+        # Open-apps work blocks (UI Automation is COM), so it gets its own thread
+        self.apps_pool = ThreadPoolExecutor(1, thread_name_prefix="apps", initializer=self._apps_init)
+        self.exe_paths = {}  # exe name -> full path, for icons
 
         self.client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
@@ -288,6 +296,11 @@ class Agent:
                 log.info("Remote connected via %s (%s)", via, msg.get("ua", "?"))
             reply({"pong": msg.get("id"), "ts": int(now * 1000)})
             return
+        if t in APPS_COMMANDS:
+            if t in ("focus", "tab"):
+                log.info("Command %s via %s", t, via)
+            asyncio.ensure_future(self.apps_command(msg, reply))
+            return
         if t not in ("m", "s"):  # moves and scrolls are too frequent to log
             log.info("Command %s via %s", t if t != "k" else f"key {msg.get('k')}", via)
         try:
@@ -300,6 +313,46 @@ class Agent:
             window = foreground_window_title()
             log.info("Typed %d characters into %r", len(str(msg.get("v", ""))), window)
             reply({"typed": msg.get("id"), "window": window})
+
+    # -- open apps and browser tabs
+    def _apps_init(self):
+        try:
+            self._uia = winapps.com_init()  # keep the COM initializer alive on this thread
+        except Exception:
+            log.exception("UI Automation unavailable; browser tabs won't be listed")
+            self._uia = None
+
+    def _apps_work(self, msg: dict) -> dict:  # runs on the apps thread
+        t = msg["t"]
+        if t == "wins":
+            wins = winapps.list_windows()
+            for w in wins:
+                self.exe_paths[w["exe"]] = w.pop("path")
+                if w["browser"] and self._uia is not None:
+                    try:
+                        w["tabs"] = winapps.browser_tabs(w["id"])
+                    except Exception:
+                        log.exception("Could not read tabs")
+            return {"wins": wins}
+        if t == "focus":
+            return {"focused": msg.get("id"), "ok": winapps.focus(int(msg["id"]))}
+        if t == "tab":
+            ok = self._uia is not None and winapps.select_tab(
+                int(msg["win"]), int(msg.get("i", -1)), str(msg.get("title", "")))
+            return {"tabbed": msg.get("title"), "ok": bool(ok)}
+        if t == "icon":
+            exe = str(msg.get("exe", ""))
+            png = winapps.icon_png(self.exe_paths.get(exe, ""))
+            return {"icon": exe, "png": base64.b64encode(png).decode() if png else ""}
+        return {}
+
+    async def apps_command(self, msg: dict, reply):
+        try:
+            result = await self.loop.run_in_executor(self.apps_pool, self._apps_work, msg)
+        except Exception:
+            log.exception("Open-apps command failed")
+            result = {"appsError": "Couldn't read the laptop's open apps."}
+        reply(result)
 
     # -- direct link: WebRTC data channel, set up through the encrypted relay
     async def answer(self, msg: dict):
@@ -373,7 +426,7 @@ def setup_logging(console: bool):
         handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(level=logging.INFO, handlers=handlers,
                         format="%(asctime)s %(levelname)s %(message)s")
-    for noisy in ("aiortc", "aioice"):
+    for noisy in ("aiortc", "aioice", "comtypes"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 

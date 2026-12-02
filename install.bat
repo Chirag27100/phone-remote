@@ -22,6 +22,7 @@ if errorlevel 1 (
   exit /b 1
 )
 copy /y agent\agent.py "%DEST%\agent.py" >nul
+copy /y agent\windows.py "%DEST%\windows.py" >nul
 
 rem Stop an older copy of the agent, if one is running
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | Where-Object { $_.CommandLine -like '*PhoneRemote\agent.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
