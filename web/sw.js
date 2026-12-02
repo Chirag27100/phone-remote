@@ -1,7 +1,7 @@
 // Phone Remote service worker: makes the app installable and lets it open
 // instantly (and offline). The page itself is fetched fresh when online so
 // updates arrive on the next launch; libraries and icons come from the cache.
-const CACHE = 'phone-remote-v1';
+const CACHE = 'phone-remote-v2';
 const SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -10,6 +10,7 @@ const SHELL = [
   '/icons/apple-touch-icon.png',
   'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js',
+  'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js',
 ];
 
 self.addEventListener('install', e => {

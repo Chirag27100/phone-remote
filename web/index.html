@@ -5,171 +5,491 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Remote">
-<meta name="theme-color" content="#0e0f12">
+<meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181C" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <title>Phone Remote</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <style>
-  :root { --bg:#0e0f12; --card:#1b1d23; --card2:#252832; --line:#2a2d36; --fg:#eef0f4; --dim:#8a8f9c; --acc:#4f8cff; --ok:#30a46c; --bad:#e5484d; --warn:#f5a524; }
-  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
-    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif; overscroll-behavior:none; }
-  [hidden] { display:none !important; }
-  a { color:var(--acc); }
-  code { background:var(--card2); padding:2px 6px; border-radius:6px; font-size:.9em; }
-
-  /* ---------- setup screen ---------- */
-  #setup { max-width:560px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 32px) 16px 40px; line-height:1.55; }
-  #setup h1 { font-size:26px; margin:0 0 8px; }
-  #setup p.lead { color:var(--dim); margin:0 0 24px; }
-  #setup ol { padding-left:20px; }
-  #setup li { margin-bottom:12px; }
-
-  /* ---------- remote ---------- */
-  #app { height:100%; display:flex; justify-content:center; gap:24px; }
-  #remote { flex:1; max-width:520px; display:flex; flex-direction:column; gap:8px;
-    padding:calc(env(safe-area-inset-top) + 8px) 10px calc(env(safe-area-inset-bottom) + 8px);
-    -webkit-user-select:none; user-select:none; }
-  header { display:flex; align-items:center; gap:10px; font-size:14px; color:var(--dim); min-height:28px; }
-  .dot { width:9px; height:9px; border-radius:50%; background:var(--bad); flex:none; }
-  .dot.on { background:var(--ok); } .dot.wait { background:var(--warn); }
-  #status { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  header input[type=range] { width:90px; accent-color:var(--acc); }
-  .icon { background:none; border:0; color:var(--dim); font-size:18px; height:28px; width:28px; padding:0; border-radius:8px; cursor:pointer; }
-  #pad { flex:1; min-height:220px; background:var(--card); border-radius:18px; touch-action:none; cursor:crosshair;
-    display:flex; align-items:center; justify-content:center; color:#3f4350; font-size:13px; text-align:center;
-    line-height:1.6; border:1px solid var(--line); }
-  #pad.active { border-color:#3a4256; }
-  .row { display:grid; gap:8px; }
-  .r2 { grid-template-columns:1fr 1fr; } .r3 { grid-template-columns:repeat(3,1fr); } .r4 { grid-template-columns:repeat(4,1fr); }
-  button.b { background:var(--card2); color:var(--fg); border:0; border-radius:14px; height:52px; cursor:pointer;
-    font-size:15px; font-weight:500; touch-action:manipulation; font-family:inherit; }
-  button.b:active, button.b.down { background:var(--acc); }
-  .mouse button.b { height:58px; }
-  .big { font-size:22px !important; }
-  .kbd { display:grid; grid-template-columns:1fr auto; gap:8px; }
-  .kbd input { background:var(--card2); color:var(--fg); border:0; border-radius:14px; padding:0 14px; min-width:0;
-    font-size:16px; height:46px; -webkit-user-select:text; user-select:text; font-family:inherit; }
-  .kbd button.b { height:46px; padding:0 18px; }
-  .kbd { margin:0; }
-  .note { font-size:12.5px; color:var(--dim); min-height:17px; padding:0 4px; line-height:1.35; }
-  .note.ok { color:var(--ok); } .note.bad { color:var(--warn); }
-
-  /* ---------- pairing panel ---------- */
-  #pair { width:300px; flex:none; padding:24px 0; display:flex; flex-direction:column; gap:12px; }
-  #pair h2 { font-size:17px; margin:0; }
-  #pair p { color:var(--dim); font-size:13.5px; line-height:1.5; margin:0; }
-  #qr { background:#fff; border-radius:16px; padding:14px; line-height:0; }
-  #qr svg { width:100%; height:auto; }
-  .small { font-size:12.5px; color:var(--dim); }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-top:20px; }
-  .install { margin-top:16px; }
-  .install button.b { width:100%; height:46px; background:var(--acc); }
-  .install p { font-size:13px; color:var(--dim); line-height:1.5; margin:0; }
-  .linkbtn { background:none; border:0; color:var(--dim); text-decoration:underline; cursor:pointer; font:inherit; font-size:12.5px; padding:0; text-align:left; }
-
-  @media (max-width: 860px) {
-    #pair { position:fixed; inset:0; width:auto; background:rgba(14,15,18,.97); padding:calc(env(safe-area-inset-top) + 24px) 24px 24px;
-      align-items:center; justify-content:center; text-align:center; z-index:5; }
-    #pair:not(.open) { display:none; }
-    #qr { width:min(280px, 80vw); }
-    #pair .linkbtn { text-align:center; }
+  /* ================= tokens ================= */
+  :root {
+    --bg:#F2F3F5; --surface:#FFFFFF; --raised:#E8EAEE; --line:#DFE2E7;
+    --ink:#15171A; --muted:#656C77; --faint:#A3A9B2;
+    --accent:#2F6BFF; --accent-ink:#FFFFFF; --accent-soft:#E3EBFF;
+    --ok:#1F9D55; --warn:#D98E04; --bad:#D93F3F;
+    --pad:#FFFFFF; --pad-dot:rgba(21,23,26,.13); --pad-glow:rgba(47,107,255,.16);
+    --r-lg:22px; --r-md:16px; --r-sm:12px;
+    --press:scale(.96);
   }
-  @media (min-width: 861px) { #pairClose, #pairBtn { display:none; } }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#16181C; --surface:#202328; --raised:#2A2E34; --line:#30343B;
+      --ink:#EEF0F3; --muted:#9AA1AB; --faint:#5E646D;
+      --accent:#6A95FF; --accent-ink:#0E1420; --accent-soft:#25314A;
+      --ok:#3CC47A; --warn:#F0B43C; --bad:#F06A6A;
+      --pad:#1C1F23; --pad-dot:rgba(238,240,243,.12); --pad-glow:rgba(106,149,255,.20);
+    }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+    font:16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+    overscroll-behavior:none; -webkit-font-smoothing:antialiased; }
+  [hidden] { display:none !important; }
+  a { color:var(--accent); }
+  button { font:inherit; color:inherit; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .ic { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  .ic.fill { fill:currentColor; stroke:none; }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
+
+  /* ================= buttons ================= */
+  .key { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px;
+    min-height:56px; padding:8px; border:0; border-radius:var(--r-md); background:var(--surface);
+    color:var(--ink); cursor:pointer; touch-action:manipulation; user-select:none; -webkit-user-select:none;
+    box-shadow:inset 0 0 0 1px var(--line); transition:transform .08s, background-color .12s; }
+  .key small { font-size:12px; color:var(--muted); font-weight:500; line-height:1; }
+  .key:active, .key.down { transform:var(--press); background:var(--accent-soft); }
+  .key.primary { background:var(--accent); color:var(--accent-ink); box-shadow:none; }
+  .key.primary small { color:inherit; opacity:.8; }
+  .key.primary:active { background:var(--accent); filter:brightness(.92); }
+  .btn { height:48px; padding:0 20px; border:0; border-radius:var(--r-sm); background:var(--accent);
+    color:var(--accent-ink); font-weight:600; cursor:pointer; }
+  .btn.quiet { background:var(--raised); color:var(--ink); }
+  .btn.danger { background:none; color:var(--bad); padding:0; height:auto; font-weight:500; }
+
+  /* ================= onboarding ================= */
+  #setup { min-height:100%; display:flex; justify-content:center;
+    padding:calc(env(safe-area-inset-top) + 40px) 20px calc(env(safe-area-inset-bottom) + 32px); }
+  .onb { width:100%; max-width:440px; }
+  .onb-art { width:132px; height:auto; display:block; margin:0 0 28px; color:var(--accent); }
+  .onb h1 { font-size:32px; line-height:1.1; letter-spacing:-.02em; margin:0 0 10px; font-weight:700; }
+  .onb .lead { color:var(--muted); margin:0 0 28px; font-size:17px; }
+  .steps { list-style:none; margin:0 0 28px; padding:0; display:grid; gap:18px; counter-reset:s; }
+  .steps li { display:grid; grid-template-columns:32px 1fr; gap:12px; counter-increment:s; }
+  .steps li::before { content:counter(s); width:32px; height:32px; border-radius:50%; background:var(--raised);
+    display:grid; place-items:center; font-weight:600; font-size:15px; }
+  .steps b { display:block; }
+  .steps span { color:var(--muted); font-size:15px; }
+  code { background:var(--raised); padding:1px 6px; border-radius:6px; font-size:.88em; }
+  .panel { background:var(--surface); border-radius:var(--r-lg); padding:18px; box-shadow:inset 0 0 0 1px var(--line); }
+  .panel h2 { font-size:17px; margin:0 0 4px; }
+  .panel p { margin:0 0 14px; color:var(--muted); font-size:14.5px; }
+  .field { display:grid; grid-template-columns:1fr auto; gap:8px; margin:0; }
+  .field input { min-width:0; height:48px; border:0; border-radius:var(--r-sm); padding:0 14px; font:inherit; font-size:16px;
+    background:var(--raised); color:var(--ink); }
+  .msg { font-size:14px; min-height:20px; margin-top:8px; color:var(--muted); }
+  .msg.ok { color:var(--ok); } .msg.bad { color:var(--bad); }
+  .scanbtn { width:100%; height:56px; display:flex; align-items:center; justify-content:center; gap:10px; font-size:17px;
+    border-radius:var(--r-md); margin:0 0 16px; }
+  .scanner { position:fixed; inset:0; z-index:20; background:#000; color:#fff; }
+  .scanner video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .scan-frame { position:absolute; left:50%; top:44%; width:min(68vw, 300px); aspect-ratio:1; transform:translate(-50%, -50%);
+    border-radius:24px; box-shadow:0 0 0 100vmax rgba(0,0,0,.5); outline:3px solid #fff; }
+  .scan-ui { position:absolute; left:0; right:0; bottom:0; padding:20px 20px calc(env(safe-area-inset-bottom) + 24px);
+    display:grid; gap:14px; justify-items:center; text-align:center; }
+  .scan-ui p { margin:0; font-size:16px; font-weight:500; max-width:320px; }
+  .scan-ui .btn { min-width:160px; background:rgba(255,255,255,.18); color:#fff; }
+  .install { margin-top:16px; }
+  .install .btn { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; }
+  .install p { margin:0; color:var(--muted); font-size:14px; }
+
+  /* ================= app shell ================= */
+  #app { height:100%; display:grid; grid-template-rows:auto 1fr auto; grid-template-areas:"top" "stage" "modes";
+    padding:calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 12px);
+    gap:10px; user-select:none; -webkit-user-select:none; }
+  .rail { display:contents; }
+  .top { grid-area:top; display:flex; align-items:center; gap:8px; min-height:40px; }
+  .conn { display:flex; align-items:center; gap:8px; height:36px; padding:0 14px 0 12px; border:0; border-radius:18px;
+    background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); cursor:pointer; font-size:14px; font-weight:500; min-width:0; }
+  .conn span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--bad); flex:none; }
+  .dot.on { background:var(--ok); } .dot.wait { background:var(--warn); }
+  .top .spacer { flex:1; }
+  .iconbtn { width:40px; height:40px; display:grid; place-items:center; border:0; border-radius:20px; background:none;
+    color:var(--muted); cursor:pointer; }
+  .iconbtn:active { background:var(--raised); }
+
+  .stage { grid-area:stage; min-height:0; position:relative; }
+  .mode { position:absolute; inset:0; display:grid; gap:10px; }
+  .mode.enter { animation:modeIn .16s ease-out; }
+  @keyframes modeIn { from { opacity:0; transform:translateX(var(--from, 0)); } }
+
+  /* mode switcher: segmented control with a sliding highlight */
+  .modes { grid-area:modes; position:relative; display:grid; grid-template-columns:repeat(4, 1fr);
+    background:var(--raised); border-radius:18px; padding:4px; }
+  .modes button { position:relative; z-index:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+    height:52px; border:0; background:none; color:var(--muted); font-size:11.5px; font-weight:600; cursor:pointer; border-radius:14px; }
+  .modes button[aria-selected="true"] { color:var(--ink); }
+  .modes .thumb { position:absolute; z-index:0; top:4px; left:4px; height:52px; width:calc((100% - 8px) / 4);
+    background:var(--surface); border-radius:14px; box-shadow:0 1px 2px rgba(0,0,0,.08), inset 0 0 0 1px var(--line);
+    transition:transform .22s cubic-bezier(.3,.7,.2,1); }
+
+  /* ================= touchpad mode ================= */
+  .m-pad { grid-template-columns:1fr 46px; grid-template-rows:1fr 64px; grid-template-areas:"pad strip" "btns btns"; }
+  #pad { grid-area:pad; position:relative; overflow:hidden; border-radius:var(--r-lg); touch-action:none; cursor:crosshair;
+    background-color:var(--pad); box-shadow:inset 0 0 0 1px var(--line);
+    background-image:radial-gradient(circle, var(--pad-dot) 1px, transparent 1.4px); background-size:14px 14px; background-position:center; }
+  #pad .glow { position:absolute; width:180px; height:180px; margin:-90px 0 0 -90px; border-radius:50%; pointer-events:none;
+    background:radial-gradient(circle, var(--pad-glow), transparent 70%); opacity:0; transition:opacity .25s; }
+  #pad.active .glow { opacity:1; transition:opacity .05s; }
+  #pad .hint { position:absolute; inset:auto 0 16px 0; text-align:center; font-size:13px; color:var(--faint); pointer-events:none; transition:opacity .3s; }
+  #pad.used .hint { opacity:0; }
+  #strip { grid-area:strip; border-radius:var(--r-lg); background:var(--surface); box-shadow:inset 0 0 0 1px var(--line);
+    touch-action:none; display:flex; flex-direction:column; align-items:center; justify-content:space-between; padding:14px 0; color:var(--faint); }
+  #strip .grip { flex:1; width:4px; margin:10px 0; border-radius:2px; background:repeating-linear-gradient(var(--line) 0 6px, transparent 6px 12px); }
+  #strip.active { background:var(--accent-soft); color:var(--accent); }
+  .m-pad .btns { grid-area:btns; display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .m-pad .btns .key { min-height:0; font-weight:600; }
+
+  /* ================= media mode ================= */
+  .m-media { grid-template-columns:1fr; grid-template-rows:1.4fr auto auto auto;
+    grid-template-areas:"transport" "seek" "volume" "extra"; align-content:center; }
+  .transport { grid-area:transport; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; justify-items:center; gap:12px; }
+  .transport .key { width:72px; height:72px; border-radius:50%; }
+  .transport .play { width:min(44vw, 168px); height:min(44vw, 168px); border-radius:50%; }
+  .transport .play .ic { width:52px; height:52px; }
+  .seek, .extra { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .seek { grid-area:seek; } .extra { grid-area:extra; }
+  .volume { grid-area:volume; display:grid; grid-template-columns:1fr auto 1fr; border-radius:var(--r-md);
+    background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); overflow:hidden; }
+  .volume .key { border-radius:0; box-shadow:none; background:none; min-height:64px; }
+  .volume .key:active { background:var(--accent-soft); }
+  .volume .mute { padding:0 18px; border-left:1px solid var(--line); border-right:1px solid var(--line); }
+
+  /* ================= present mode ================= */
+  .m-present { grid-template-columns:1fr 1fr 1fr; grid-template-rows:1fr 96px 64px;
+    grid-template-areas:"next next next" "prev prev prev" "start black end"; }
+  .m-present .next { grid-area:next; font-size:20px; font-weight:600; border-radius:var(--r-lg); }
+  .m-present .next .ic { width:56px; height:56px; }
+  .m-present .prev { grid-area:prev; font-weight:600; }
+  .m-present [data-k="f5"] { grid-area:start; } .m-present [data-k="b"] { grid-area:black; } .m-present [data-k="esc"] { grid-area:end; }
+
+  /* ================= keys mode ================= */
+  .m-keys { grid-template-columns:repeat(4, 1fr); grid-auto-rows:minmax(52px, 1fr);
+    grid-template-areas:
+      "esc tab alttab desk"
+      ".   up  .      bksp"
+      "left down right enter"
+      "space space space enter"
+      "text text text text"; align-content:stretch; }
+  .m-keys [data-k="esc"] { grid-area:esc; } .m-keys [data-k="tab"] { grid-area:tab; }
+  .m-keys [data-k="alttab"] { grid-area:alttab; } .m-keys [data-k="showdesktop"] { grid-area:desk; }
+  .m-keys [data-k="up"] { grid-area:up; } .m-keys [data-k="down"] { grid-area:down; }
+  .m-keys [data-k="left"] { grid-area:left; } .m-keys [data-k="right"] { grid-area:right; }
+  .m-keys [data-k="backspace"] { grid-area:bksp; } .m-keys [data-k="enter"] { grid-area:enter; }
+  .m-keys [data-k="space"] { grid-area:space; }
+  .typer { grid-area:text; align-self:end; }
+  .typer .field input { background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); -webkit-user-select:text; user-select:text; }
+  .typer .msg { margin-top:6px; font-size:13px; }
+
+  /* ================= landscape phone: rail on the left, modes rearrange ================= */
+  @media (orientation: landscape) and (max-height: 560px) {
+    #app { grid-template-columns:auto 1fr; grid-template-rows:1fr; grid-template-areas:"rail stage"; gap:12px;
+      padding-top:calc(env(safe-area-inset-top) + 8px); padding-bottom:calc(env(safe-area-inset-bottom) + 8px); }
+    .rail { grid-area:rail; display:flex; flex-direction:column; gap:8px; width:84px; min-height:0; }
+    .top { flex-direction:column; gap:6px; min-height:0; }
+    .top .spacer { display:none; }
+    .conn { width:100%; justify-content:center; padding:0 8px; font-size:12px; }
+    .conn #status { display:none; }
+    .conn .dot { width:10px; height:10px; }
+    .modes { grid-template-columns:1fr; grid-template-rows:repeat(4, 1fr); flex:1; }
+    .modes button { height:auto; min-height:48px; }
+    .modes .thumb { width:calc(100% - 8px); height:calc((100% - 8px) / 4); }
+
+    .m-pad { grid-template-columns:1fr 50px 112px; grid-template-rows:1fr 1fr; grid-template-areas:"pad strip l" "pad strip r"; }
+    .m-pad .btns { display:contents; }
+    .m-pad .btns #lbtn { grid-area:l; } .m-pad .btns #rbtn { grid-area:r; }
+
+    .m-media { grid-template-columns:1.3fr 1fr; grid-template-rows:1fr auto auto; align-content:stretch;
+      grid-template-areas:"transport volume" "seek volume" "extra volume"; }
+    .transport .play { width:min(34vh, 150px); height:min(34vh, 150px); }
+    .transport .key { width:64px; height:64px; }
+    .volume { grid-template-columns:1fr; grid-template-rows:1fr auto 1fr; }
+    .volume .mute { padding:14px 0; border:0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); order:1; }
+    .volume [data-k="volup"] { order:0; } .volume [data-k="voldown"] { order:2; } /* + on top, like a rocker */
+
+    .m-present { grid-template-columns:1fr 1fr 1fr; grid-template-rows:1fr 1fr 64px;
+      grid-template-areas:"prev next next" "prev next next" "start black end"; }
+
+    .m-keys { grid-template-columns:repeat(7, 1fr);
+      grid-template-areas:
+        "esc tab alttab desk . bksp bksp"
+        ". up . space space enter enter"
+        "left down right space space enter enter"
+        "text text text text text text text"; }
+  }
+
+  /* ================= big screens: remote + pairing side by side ================= */
+  .aside { display:none; }
+  @media (min-width: 900px) and (min-height: 600px) {
+    body.paired { display:flex; justify-content:center; align-items:center; gap:40px; padding:24px; }
+    body.paired #app { width:420px; height:min(860px, 100%); padding:16px; background:var(--bg); }
+    .aside { display:block; width:320px; }
+    .aside .panel { padding:22px; }
+    .aside .qr { background:#fff; border-radius:var(--r-md); padding:14px; line-height:0; margin:6px 0 14px; }
+    .aside .qr svg { width:100%; height:auto; }
+  }
+
+  /* ================= settings sheet ================= */
+  dialog.sheet { border:0; padding:0; margin:auto auto 0; width:100%; max-width:520px; max-height:88vh;
+    border-radius:24px 24px 0 0; background:var(--bg); color:var(--ink); overflow:auto;
+    padding-bottom:env(safe-area-inset-bottom); animation:sheetUp .22s cubic-bezier(.3,.7,.2,1); }
+  dialog.sheet::backdrop { background:rgba(0,0,0,.35); }
+  @keyframes sheetUp { from { transform:translateY(40px); opacity:0; } }
+  @media (min-width: 600px) { dialog.sheet { margin:auto; border-radius:24px; } }
+  .sheet-head { position:sticky; top:0; display:flex; align-items:center; padding:14px 12px 6px 20px; background:var(--bg); z-index:1; }
+  .sheet-head h2 { font-size:20px; margin:0; flex:1; }
+  .sheet-body { padding:6px 16px 20px; display:grid; gap:14px; }
+  .group { background:var(--surface); border-radius:var(--r-md); box-shadow:inset 0 0 0 1px var(--line); overflow:hidden; }
+  .row { display:flex; align-items:center; gap:12px; padding:14px 16px; min-height:54px; }
+  .row + .row { border-top:1px solid var(--line); }
+  .row .grow { flex:1; min-width:0; }
+  .row .sub { display:block; color:var(--muted); font-size:13.5px; }
+  .row input[type=range] { width:46%; accent-color:var(--accent); }
+  .switch { appearance:none; -webkit-appearance:none; width:50px; height:30px; border-radius:15px; background:var(--raised);
+    position:relative; cursor:pointer; transition:background-color .15s; margin:0; flex:none; box-shadow:inset 0 0 0 1px var(--line); }
+  .switch::after { content:""; position:absolute; top:3px; left:3px; width:24px; height:24px; border-radius:50%; background:#fff;
+    box-shadow:0 1px 3px rgba(0,0,0,.25); transition:transform .15s; }
+  .switch:checked { background:var(--accent); box-shadow:none; }
+  .switch:checked::after { transform:translateX(20px); }
+  .status-big { display:flex; align-items:center; gap:12px; }
+  .status-big .dot { width:12px; height:12px; }
+  .status-big b { font-size:17px; display:block; }
+  .sheet .qr { background:#fff; border-radius:var(--r-md); padding:10px; line-height:0; width:132px; flex:none; }
+  .sheet .qr svg { width:100%; height:auto; }
+  .pairrow { align-items:flex-start; }
+  .linkish { background:none; border:0; padding:0; color:var(--accent); font-weight:600; cursor:pointer; }
+  .section-note { font-size:13px; color:var(--muted); padding:0 6px; margin:-6px 0 0; }
 </style>
 </head>
 <body>
 
-<!-- Shown when this browser has no pairing link yet -->
+<!-- Icon set -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-pad" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 15h18M12 15v6"/></symbol>
+  <symbol id="i-media" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></symbol>
+  <symbol id="i-present" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8M10.5 8l3 2-3 2"/></symbol>
+  <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7.5 14h9"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-playpause" viewBox="0 0 24 24"><path d="M4 5.5v13L13 12z" fill="currentColor" stroke="none"/><path d="M16 6v12M20 6v12" stroke-width="2.4"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 6v12l-9-6z" fill="currentColor" stroke="none"/><path d="M6 6v12" stroke-width="2.4"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 6v12l9-6z" fill="currentColor" stroke="none"/><path d="M18 6v12" stroke-width="2.4"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 3.5v5h5"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1l2.6 2.6"/><path d="M20.5 3.5v5h-5"/></symbol>
+  <symbol id="i-volup" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+  <symbol id="i-voldown" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-esc" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-enter" viewBox="0 0 24 24"><path d="M20 5v6a3 3 0 0 1-3 3H5"/><path d="m9 10-4 4 4 4"/></symbol>
+  <symbol id="i-bksp" viewBox="0 0 24 24"><path d="M21 5H9l-6 7 6 7h12z"/><path d="m17 9-5 6M12 9l5 6"/></symbol>
+  <symbol id="i-tab" viewBox="0 0 24 24"><path d="M3 12h13M12 8l4 4-4 4M20 6v12"/></symbol>
+  <symbol id="i-space" viewBox="0 0 24 24"><path d="M4 10v4h16v-4"/></symbol>
+  <symbol id="i-windows" viewBox="0 0 24 24"><rect x="3" y="8" width="12" height="11" rx="2"/><path d="M8 8V6a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4"/></symbol>
+  <symbol id="i-desktop" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-slideshow" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M10 8v5l4-2.5z" fill="currentColor"/><path d="M12 17v3"/></symbol>
+  <symbol id="i-blank" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2" fill="currentColor"/><path d="M12 17v3"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-install" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+  <symbol id="i-scroll" viewBox="0 0 24 24"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 8h3v3H8zM13 13h3v3h-3zM13 8h3M8 13v3"/></symbol>
+</svg>
+
+<!-- ================= first run ================= -->
 <section id="setup" hidden>
-  <h1>Phone Remote</h1>
-  <p class="lead">Control your laptop's mouse, media and keyboard from your phone — on any network.</p>
-  <ol>
-    <li><b>On your laptop</b>, download this project from
-      <a id="repoLink" href="https://github.com/Chirag27100/phone-remote" target="_blank" rel="noopener">GitHub</a>
-      (Code → Download ZIP) and unzip it.</li>
-    <li>Double-click <code>install.bat</code>. It installs a small background agent that starts automatically
-      when you sign in. It opens no ports.</li>
-    <li>Your browser opens your private link with a QR code. Scan it with your phone, then use
-      <b>Share → Add to Home Screen</b> so it works like an app.</li>
-  </ol>
-  <p class="small">Already set up? Open the link the installer gave you, or run <code>pair.bat</code> on the laptop to see it again.</p>
+  <div class="onb">
+    <svg class="onb-art" viewBox="0 0 132 80" aria-hidden="true">
+      <rect x="1" y="6" width="84" height="56" rx="6" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M-2 68h90" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      <rect x="100" y="14" width="30" height="56" rx="7" fill="currentColor"/>
+      <rect x="104" y="22" width="22" height="24" rx="3" fill="var(--bg)"/>
+      <circle cx="117" cy="33" r="3" fill="currentColor"/>
+      <path d="M44 34h44" stroke="currentColor" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/>
+      <path d="m40 30 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(-4 -1)"/>
+    </svg>
+    <h1>Your phone is the mouse.</h1>
+    <p class="lead">Move the cursor, play and pause, flip slides and press keys on your laptop, from the couch.</p>
 
-  <form id="pasteForm" class="card">
-    <label for="pasteLink"><b>Have your link?</b> Paste it here.</label>
-    <p class="small" style="margin:4px 0 10px">On iPhone, an app added to the Home Screen doesn't share Safari's data, so paste the link here once.
-      To get it, tap <b>⧉ → Copy link</b> on the laptop's page.</p>
-    <div class="kbd">
-      <input id="pasteLink" placeholder="https://pocket-remote-cg.netlify.app/#…" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <button class="b" type="submit">Open</button>
-    </div>
-    <div id="pasteNote" class="note"></div>
-  </form>
+    <ol class="steps">
+      <li><div><b>Get the laptop app</b><span>Download the project from <a href="https://github.com/Chirag27100/phone-remote" target="_blank" rel="noopener">GitHub</a> (Code → Download ZIP) and unzip it.</span></div></li>
+      <li><div><b>Run install.bat</b><span>It sets up a small helper that starts with Windows and stays out of sight.</span></div></li>
+      <li><div><b>Scan the code with this app</b><span>Your laptop shows a QR code. Tap Scan QR code below and point your phone at it.</span></div></li>
+    </ol>
 
-  <div class="install" hidden></div>
+    <button class="btn scanbtn" id="scanBtn" type="button"><svg class="ic"><use href="#i-scan"/></svg>Scan QR code</button>
+
+    <form id="pasteForm" class="panel">
+      <h2>Or paste your link</h2>
+      <p>On the laptop page, open <b>Settings</b> and tap <b>Copy link</b>, then paste it here.</p>
+      <div class="field">
+        <input id="pasteLink" placeholder="Paste your link" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Your Phone Remote link">
+        <button class="btn" type="submit">Connect</button>
+      </div>
+      <div id="pasteNote" class="msg" role="status"></div>
+    </form>
+    <div class="install" hidden></div>
+  </div>
 </section>
 
-<!-- The remote -->
-<div id="app" hidden>
-  <main id="remote">
-    <header>
-      <span class="dot" id="dot"></span><span id="status">Connecting…</span>
-      <span style="margin-left:auto">Speed</span>
-      <input type="range" id="sens" min="0.5" max="4" step="0.1" value="1.6" aria-label="Pointer speed">
-      <button class="icon" id="pairBtn" title="Pair another device" aria-label="Pair another device">⧉</button>
-    </header>
-
-    <div id="pad">1 finger: move · tap: click<br>2 fingers: scroll · 2-finger tap: right-click<br>hold L + move: drag</div>
-
-    <div class="row r2 mouse">
-      <button class="b" id="lbtn">L</button>
-      <button class="b" id="rbtn">R</button>
-    </div>
-    <div class="row r3">
-      <button class="b big" data-k="prev" aria-label="Previous">⏮</button>
-      <button class="b big" data-k="playpause" aria-label="Play or pause">⏯</button>
-      <button class="b big" data-k="next" aria-label="Next">⏭</button>
-    </div>
-    <div class="row r4">
-      <button class="b" data-k="left">−5s</button>
-      <button class="b" data-k="right">+5s</button>
-      <button class="b" data-k="voldown">Vol −</button>
-      <button class="b" data-k="volup">Vol +</button>
-    </div>
-    <div class="row r4">
-      <button class="b" data-k="f">Full</button>
-      <button class="b" data-k="esc">Esc</button>
-      <button class="b" data-k="mute">Mute</button>
-      <button class="b" data-k="alttab">Alt+Tab</button>
-    </div>
-    <div class="row r4">
-      <button class="b" data-k="up">↑</button>
-      <button class="b" data-k="down">↓</button>
-      <button class="b" data-k="space">Space</button>
-      <button class="b" data-k="enter">Enter</button>
-    </div>
-    <form class="kbd" id="txtForm" autocomplete="off">
-      <input id="txt" placeholder="Type to send to laptop…" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-      <button class="b" id="sendTxt" type="submit">Send</button>
-    </form>
-    <div id="txtNote" class="note">Text is typed wherever the laptop's cursor is. Click a text box on the laptop first.</div>
-  </main>
-
-  <aside id="pair">
-    <h2>Pair your phone</h2>
-    <p>Scan with your phone's camera. Then tap <b>Share → Add to Home Screen</b>.</p>
-    <div id="qr"></div>
-    <p class="small">This link is a private key to this laptop. Don't share it. Run <code>pair.bat --new-key</code> on the laptop to revoke it.</p>
-    <div class="install" hidden></div>
-    <button class="linkbtn" id="copyLink">Copy link</button>
-    <button class="linkbtn" id="forget">Forget this laptop on this device</button>
-    <button class="b" id="pairClose" style="margin-top:8px;padding:0 24px">Done</button>
-  </aside>
+<!-- In-app QR scanner: pairing happens inside the installed app, so on iPhone
+     one Home Screen app works for every laptop (the Camera app would open Safari instead). -->
+<div class="scanner" id="scanner" hidden role="dialog" aria-label="Scan QR code">
+  <video id="cam" playsinline muted autoplay></video>
+  <div class="scan-frame"></div>
+  <div class="scan-ui">
+    <p id="scanMsg">Point at the QR code on your laptop screen</p>
+    <button class="btn quiet" id="scanClose" type="button">Cancel</button>
+  </div>
 </div>
+
+<!-- ================= the remote ================= -->
+<div id="app" hidden>
+  <div class="rail">
+    <div class="top">
+      <button class="conn" id="conn" aria-label="Connection and settings">
+        <span class="dot" id="dot"></span><span id="status">Connecting</span>
+      </button>
+      <div class="spacer"></div>
+      <button class="iconbtn" id="settingsBtn" aria-label="Settings"><svg class="ic"><use href="#i-sliders"/></svg></button>
+    </div>
+
+    <nav class="modes" role="tablist" aria-label="Mode">
+      <div class="thumb" id="thumb"></div>
+      <button role="tab" data-mode="pad"><svg class="ic"><use href="#i-pad"/></svg>Touchpad</button>
+      <button role="tab" data-mode="media"><svg class="ic"><use href="#i-media"/></svg>Media</button>
+      <button role="tab" data-mode="present"><svg class="ic"><use href="#i-present"/></svg>Present</button>
+      <button role="tab" data-mode="keys"><svg class="ic"><use href="#i-keys"/></svg>Keys</button>
+    </nav>
+  </div>
+
+  <main class="stage" id="stage">
+    <!-- Touchpad -->
+    <section class="mode m-pad" data-mode="pad" hidden>
+      <div id="pad"><div class="glow" id="glow"></div><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
+      <div id="strip" aria-label="Scroll strip"><svg class="ic"><use href="#i-up"/></svg><div class="grip"></div><svg class="ic"><use href="#i-down"/></svg></div>
+      <div class="btns">
+        <button class="key" id="lbtn">Left click</button>
+        <button class="key" id="rbtn">Right click</button>
+      </div>
+    </section>
+
+    <!-- Media -->
+    <section class="mode m-media" data-mode="media" hidden>
+      <div class="transport">
+        <button class="key" data-k="prev" aria-label="Previous track"><svg class="ic"><use href="#i-prev"/></svg></button>
+        <button class="key primary play" data-k="playpause" aria-label="Play or pause"><svg class="ic"><use href="#i-playpause"/></svg></button>
+        <button class="key" data-k="next" aria-label="Next track"><svg class="ic"><use href="#i-next"/></svg></button>
+      </div>
+      <div class="seek">
+        <button class="key" data-k="left" data-repeat><svg class="ic"><use href="#i-back"/></svg><small>Back</small></button>
+        <button class="key" data-k="right" data-repeat><svg class="ic"><use href="#i-fwd"/></svg><small>Forward</small></button>
+      </div>
+      <div class="volume">
+        <button class="key" data-k="voldown" data-repeat aria-label="Volume down"><svg class="ic"><use href="#i-voldown"/></svg></button>
+        <button class="key mute" data-k="mute" aria-label="Mute"><svg class="ic"><use href="#i-mute"/></svg></button>
+        <button class="key" data-k="volup" data-repeat aria-label="Volume up"><svg class="ic"><use href="#i-volup"/></svg></button>
+      </div>
+      <div class="extra">
+        <button class="key" data-k="f"><svg class="ic"><use href="#i-full"/></svg><small>Fullscreen</small></button>
+        <button class="key" data-k="esc"><svg class="ic"><use href="#i-esc"/></svg><small>Exit</small></button>
+      </div>
+    </section>
+
+    <!-- Present -->
+    <section class="mode m-present" data-mode="present" hidden>
+      <button class="key primary next" data-k="right"><svg class="ic"><use href="#i-right"/></svg>Next slide</button>
+      <button class="key prev" data-k="left"><svg class="ic"><use href="#i-left"/></svg>Previous</button>
+      <button class="key" data-k="f5"><svg class="ic"><use href="#i-slideshow"/></svg><small>Start</small></button>
+      <button class="key" data-k="b"><svg class="ic"><use href="#i-blank"/></svg><small>Black screen</small></button>
+      <button class="key" data-k="esc"><svg class="ic"><use href="#i-esc"/></svg><small>End</small></button>
+    </section>
+
+    <!-- Keys -->
+    <section class="mode m-keys" data-mode="keys" hidden>
+      <button class="key" data-k="esc"><svg class="ic"><use href="#i-esc"/></svg><small>Esc</small></button>
+      <button class="key" data-k="tab"><svg class="ic"><use href="#i-tab"/></svg><small>Tab</small></button>
+      <button class="key" data-k="alttab"><svg class="ic"><use href="#i-windows"/></svg><small>Switch app</small></button>
+      <button class="key" data-k="showdesktop"><svg class="ic"><use href="#i-desktop"/></svg><small>Desktop</small></button>
+      <button class="key" data-k="up" data-repeat aria-label="Up"><svg class="ic"><use href="#i-up"/></svg></button>
+      <button class="key" data-k="left" data-repeat aria-label="Left"><svg class="ic"><use href="#i-left"/></svg></button>
+      <button class="key" data-k="down" data-repeat aria-label="Down"><svg class="ic"><use href="#i-down"/></svg></button>
+      <button class="key" data-k="right" data-repeat aria-label="Right"><svg class="ic"><use href="#i-right"/></svg></button>
+      <button class="key" data-k="backspace" data-repeat><svg class="ic"><use href="#i-bksp"/></svg><small>Delete</small></button>
+      <button class="key primary" data-k="enter"><svg class="ic"><use href="#i-enter"/></svg><small>Enter</small></button>
+      <button class="key" data-k="space"><svg class="ic"><use href="#i-space"/></svg><small>Space</small></button>
+      <div class="typer">
+        <form class="field" id="txtForm" autocomplete="off">
+          <input id="txt" placeholder="Type text for the laptop" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Text to type on the laptop">
+          <button class="btn" id="sendTxt" type="submit">Send</button>
+        </form>
+        <div id="txtNote" class="msg" role="status">Goes to whichever laptop window is in focus.</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Pairing card next to the remote on big screens -->
+<aside class="aside" id="aside" hidden>
+  <div class="panel">
+    <h2>Pair your phone</h2>
+    <p>In the Remote app on your phone, tap <b>Scan QR code</b> and point it here. No app yet? Scan with your camera, then add the page to your Home Screen.</p>
+    <div class="qr" id="qrAside"></div>
+    <p style="margin:0">This code is the key to this laptop. Only show it to your own devices.</p>
+    <div class="install" hidden></div>
+  </div>
+</aside>
+
+<!-- ================= settings ================= -->
+<dialog class="sheet" id="sheet" aria-labelledby="sheetTitle">
+  <div class="sheet-head">
+    <h2 id="sheetTitle">Settings</h2>
+    <button class="iconbtn" id="sheetClose" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="sheet-body">
+    <div class="group">
+      <div class="row status-big">
+        <span class="dot" id="dot2"></span>
+        <div class="grow"><b id="status2">Connecting</b><span class="sub" id="statusSub">Reaching your laptop…</span></div>
+      </div>
+    </div>
+
+    <div class="group">
+      <label class="row"><span class="grow">Pointer speed</span>
+        <input type="range" id="sens" min="0.5" max="4" step="0.1" value="1.6"></label>
+      <label class="row"><span class="grow">Scroll speed</span>
+        <input type="range" id="scrollSpeed" min="0.3" max="3" step="0.1" value="1"></label>
+      <label class="row"><span class="grow">Natural scrolling<span class="sub">Content follows your fingers, like on a phone</span></span>
+        <input type="checkbox" class="switch" id="natural" checked></label>
+    </div>
+
+    <div class="group">
+      <div class="row pairrow">
+        <div class="qr" id="qrSheet"></div>
+        <div class="grow"><b>Pair another device</b>
+          <span class="sub" style="margin:4px 0 10px">Scan this with another phone or tablet. It's the key to this laptop, so only share it with your own devices.</span>
+          <button class="linkish" id="copyLink">Copy link</button></div>
+      </div>
+    </div>
+    <div class="install" hidden></div>
+
+    <div class="group">
+      <div class="row"><span class="grow">Scan a different laptop</span>
+        <button class="linkish" id="scanAgain">Scan</button></div>
+      <div class="row"><span class="grow">Remove this laptop from this device</span>
+        <button class="btn danger" id="forget">Remove</button></div>
+    </div>
+    <p class="section-note">To cut off every paired device, run <code>pair.bat --new-key</code> on the laptop.</p>
+  </div>
+</dialog>
 
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
@@ -177,6 +497,7 @@
 (() => {
 const BROKER = 'wss://broker.emqx.io:8084/mqtt';
 const $ = id => document.getElementById(id);
+const $$ = sel => document.querySelectorAll(sel);
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
@@ -195,6 +516,7 @@ else {
   pairing = parse(store.get('pr-link'));
   if (pairing) history.replaceState(null, '', '#' + pairing.channel + '.' + pairing.key);
 }
+
 // ---- installable app (PWA) ----
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -203,10 +525,10 @@ const standalone = matchMedia('(display-mode: standalone)').matches || navigator
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 let installPrompt = null;
 function renderInstall() {
-  document.querySelectorAll('.install').forEach(box => {
+  $$('.install').forEach(box => {
     if (standalone) { box.hidden = true; return; }
     if (installPrompt) {
-      box.innerHTML = '<button class="b" type="button">Install app</button>';
+      box.innerHTML = '<button class="btn" type="button"><svg class="ic"><use href="#i-install"/></svg>Install app</button>';
       box.firstChild.onclick = async () => {
         installPrompt.prompt();
         await installPrompt.userChoice.catch(() => {});
@@ -214,8 +536,7 @@ function renderInstall() {
       };
       box.hidden = false;
     } else if (isIOS) {
-      box.innerHTML = '<p><b>Install on iPhone:</b> tap <b>Share</b> (the square with the arrow) → <b>Add to Home Screen</b>. ' +
-        'Open the new Remote app once and paste your link if it asks.</p>';
+      box.innerHTML = '<div class="panel"><p><b>Add to your Home Screen</b><br>In Safari, tap Share, then Add to Home Screen. It opens full screen, like an app.</p></div>';
       box.hidden = false;
     } else box.hidden = true;
   });
@@ -224,16 +545,89 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); instal
 window.addEventListener('appinstalled', () => { installPrompt = null; renderInstall(); });
 renderInstall();
 
-// Paste a link (needed once in an iPhone Home Screen app, which can't see Safari's data)
-$('pasteForm').addEventListener('submit', e => {
-  e.preventDefault();
-  const v = $('pasteLink').value.trim();
-  const p = parse(v.includes('#') ? v.slice(v.indexOf('#')) : v);
-  if (!p) { $('pasteNote').textContent = "That doesn't look like a Phone Remote link."; $('pasteNote').className = 'note bad'; return; }
+// ---- pairing from inside the app: scan or paste ----
+const linkFrom = text => { const v = String(text || '').trim(); return parse(v.includes('#') ? v.slice(v.indexOf('#')) : v); };
+function usePairing(p) {
   store.set('pr-link', '#' + p.channel + '.' + p.key);
   location.replace(location.pathname + '#' + p.channel + '.' + p.key);
   location.reload();
+}
+$('pasteForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const p = linkFrom($('pasteLink').value);
+  if (!p) { $('pasteNote').textContent = "That isn't a Phone Remote link. Copy it again from the laptop page."; $('pasteNote').className = 'msg bad'; return; }
+  usePairing(p);
 });
+
+// QR scanner. iPhone Safari has no built-in QR decoder for web pages, so jsQR
+// is loaded the first time the scanner opens; browsers with BarcodeDetector use that.
+const JSQR_URL = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+let camStream = null, scanning = false;
+const loadScript = src => new Promise((res, rej) => {
+  if (document.querySelector(`script[src="${src}"]`)) return res();
+  const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s);
+});
+function stopScanner() {
+  scanning = false;
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  camStream = null;
+  $('scanner').hidden = true;
+}
+async function openScanner() {
+  const msg = $('scanMsg');
+  msg.textContent = 'Point at the QR code on your laptop screen';
+  $('scanner').hidden = false;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    msg.textContent = "This browser can't use the camera here. Paste your link instead."; return;
+  }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+  } catch (e) {
+    msg.textContent = isIOS
+      ? 'Camera access is off. Turn it on in Settings → Safari → Camera (or allow it when asked), or paste your link instead.'
+      : 'Camera access was blocked. Allow the camera for this site, or paste your link instead.';
+    return;
+  }
+  const cam = $('cam');
+  cam.srcObject = camStream;
+  try { await cam.play(); } catch (e) {}
+  let detector = null;
+  if ('BarcodeDetector' in window) { try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) {} }
+  if (!detector) {
+    try { await loadScript(JSQR_URL); } catch (e) { msg.textContent = "Couldn't load the scanner. Check your connection, or paste your link."; return; }
+  }
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  scanning = true;
+  const tick = async () => {
+    if (!scanning) return;
+    let text = null;
+    if (cam.readyState >= 2 && cam.videoWidth) {
+      try {
+        if (detector) {
+          const codes = await detector.detect(cam);
+          text = codes[0] && codes[0].rawValue;
+        } else {
+          const scale = Math.min(1, 720 / Math.max(cam.videoWidth, cam.videoHeight));
+          canvas.width = Math.round(cam.videoWidth * scale); canvas.height = Math.round(cam.videoHeight * scale);
+          ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
+          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+          text = code && code.data;
+        }
+      } catch (e) {}
+    }
+    if (text) {
+      const p = linkFrom(text);
+      if (p) { msg.textContent = 'Connecting…'; stopScanner(); usePairing(p); return; }
+      msg.textContent = "That QR code isn't from Phone Remote. Scan the one on your laptop's remote page.";
+    }
+    setTimeout(tick, 120);
+  };
+  tick();
+}
+$('scanBtn').addEventListener('click', openScanner);
+$('scanClose').addEventListener('click', stopScanner);
+document.addEventListener('visibilitychange', () => { if (document.hidden && scanning) stopScanner(); });
 
 // A new link pasted into an open tab only changes the hash: start over with it.
 window.addEventListener('hashchange', () => {
@@ -242,12 +636,14 @@ window.addEventListener('hashchange', () => {
 });
 if (!pairing) { $('setup').hidden = false; return; }
 $('app').hidden = false;
+document.body.classList.add('paired');
+$('aside').hidden = false;
 
 const link = location.origin + location.pathname + '#' + pairing.channel + '.' + pairing.key;
 const enc = new TextEncoder(), dec = new TextDecoder();
 const aad = enc.encode(pairing.channel);
 const CMD = `phoneremote/${pairing.channel}/c`, STATUS = `phoneremote/${pairing.channel}/s`;
-let aesKey = null, client = null, relayUp = false, agentOnline = null, lastPong = 0, rtt = null;
+let aesKey = null, client = null, relayUp = false, agentOnline = null, lastPong = 0, rtt = null, laptopName = '';
 let onTyped = () => {};
 let clockOffset = 0, relaySince = 0;
 
@@ -285,18 +681,27 @@ async function startDirect() {
 }
 function retryDirect(ms) { clearTimeout(directTimer); directTimer = setTimeout(() => { if (!isDirect()) startDirect(); }, ms); }
 
-// ---- status line ----
+// ---- status: the pill at the top and the card in settings ----
 function render() {
-  const dot = $('dot'), st = $('status');
-  dot.className = 'dot';
-  const ms = rtt != null ? ` · ${rtt} ms` : '';
-  if (isDirect()) { dot.classList.add('on'); st.textContent = 'Connected directly' + ms; }
-  else if (!relayUp) { dot.classList.add('wait'); st.textContent = 'Connecting…'; }
-  else if (agentOnline === false || (agentOnline && Date.now() - lastPong > 15000 && lastPong)) {
-    st.textContent = 'Laptop offline — is it on?';
+  let cls = 'wait', short = 'Connecting', long = 'Connecting', sub = 'Reaching your laptop…';
+  const ms = rtt != null ? `${rtt} ms` : '';
+  const name = laptopName ? `to ${laptopName}` : '';
+  if (isDirect()) {
+    cls = 'on'; short = ms ? `Direct · ${ms}` : 'Direct'; long = `Connected ${name}`.trim();
+    sub = `Direct link over your network${ms ? `, ${ms} response` : ''}.`;
+  } else if (!relayUp) {
+    sub = 'Reaching the connection service. Check that this phone is online.';
+  } else if (agentOnline === false || (agentOnline && Date.now() - lastPong > 15000 && lastPong)) {
+    cls = ''; short = 'Laptop offline'; long = 'Laptop offline';
+    sub = 'Wake the laptop and make sure it is online. The helper starts by itself when you sign in.';
   } else if (agentOnline) {
-    dot.classList.add('on'); st.textContent = 'Connected via internet (slower)' + ms;
-  } else { dot.classList.add('wait'); st.textContent = 'Looking for laptop…'; }
+    cls = 'on'; short = ms ? `Internet · ${ms}` : 'Internet'; long = `Connected ${name}`.trim();
+    sub = `Through the internet${ms ? `, ${ms} response` : ''}. On the same Wi-Fi it switches to a faster direct link.`;
+  } else { short = 'Finding laptop'; long = 'Finding your laptop'; }
+  for (const d of [$('dot'), $('dot2')]) d.className = 'dot ' + cls;
+  $('status').textContent = short;
+  $('status2').textContent = long;
+  $('statusSub').textContent = sub;
 }
 
 // ---- encryption (AES-256-GCM, shared key from the link) ----
@@ -335,6 +740,7 @@ function fromLaptop(m) {
     }
     return;
   }
+  if (m.host) laptopName = m.host;
   if (m.typed) onTyped(m.typed, m.window);
   if (m.pong && pings[m.pong]) {
     rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
@@ -396,13 +802,80 @@ document.addEventListener('visibilitychange', () => {
 render();
 start();
 
-// ---- speed (remembered on this device) ----
-const sens = $('sens');
-const savedSens = store.get('sens'); if (savedSens) sens.value = savedSens;
-sens.addEventListener('input', () => store.set('sens', sens.value));
+// ================= settings =================
+const sens = $('sens'), scrollSpeed = $('scrollSpeed'), natural = $('natural');
+for (const [el, key] of [[sens, 'sens'], [scrollSpeed, 'scrollSpeed']]) {
+  const v = store.get(key); if (v) el.value = v;
+  el.addEventListener('input', () => store.set(key, el.value));
+}
+natural.checked = store.get('natural') !== '0';
+natural.addEventListener('change', () => store.set('natural', natural.checked ? '1' : '0'));
 
-// ---- touchpad (works with fingers, a mouse or a trackpad) ----
-const pad = $('pad');
+const sheet = $('sheet');
+const openSheet = () => { render(); if (sheet.showModal) sheet.showModal(); else sheet.setAttribute('open', ''); };
+$('settingsBtn').addEventListener('click', openSheet);
+$('conn').addEventListener('click', openSheet);
+$('sheetClose').addEventListener('click', () => sheet.close());
+sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); }); // tap outside closes
+
+try {
+  const qr = qrcode(0, 'M'); qr.addData(link); qr.make();
+  const svg = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+  $('qrSheet').innerHTML = svg; $('qrAside').innerHTML = svg;
+} catch (e) { $('qrSheet').textContent = $('qrAside').textContent = 'QR code unavailable'; }
+$('copyLink').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(link); $('copyLink').textContent = 'Link copied'; setTimeout(() => $('copyLink').textContent = 'Copy link', 2000); }
+  catch (e) { prompt('Copy this link', link); }
+});
+$('scanAgain').addEventListener('click', () => { sheet.close(); openScanner(); });
+$('forget').addEventListener('click', () => {
+  if (confirm('Remove this laptop from this device? You will need the link or QR code to connect again.')) {
+    store.del('pr-link'); location.replace(location.pathname);
+  }
+});
+
+// ================= modes =================
+const MODES = ['pad', 'media', 'present', 'keys'];
+let mode = MODES.includes(store.get('mode')) ? store.get('mode') : 'pad';
+function setMode(next, dir = 0) {
+  mode = next; store.set('mode', mode);
+  const i = MODES.indexOf(mode);
+  $$('.mode').forEach(s => {
+    const on = s.dataset.mode === mode;
+    s.hidden = !on;
+    s.classList.remove('enter');
+    if (on && dir) { s.style.setProperty('--from', `${dir * 24}px`); void s.offsetWidth; s.classList.add('enter'); }
+  });
+  $$('.modes button').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === mode));
+  positionThumb(i);
+}
+function positionThumb(i = MODES.indexOf(mode)) {
+  const vertical = matchMedia('(orientation: landscape) and (max-height: 560px)').matches;
+  const btn = $$('.modes button')[i];
+  $('thumb').style.transform = vertical ? `translateY(${btn.offsetTop - 4}px)` : `translateX(${btn.offsetLeft - 4}px)`;
+}
+$$('.modes button').forEach(b => b.addEventListener('click', () => {
+  const dir = Math.sign(MODES.indexOf(b.dataset.mode) - MODES.indexOf(mode));
+  setMode(b.dataset.mode, dir);
+}));
+window.addEventListener('resize', () => positionThumb());
+setMode(mode);
+
+// Swipe left/right between modes (not on the touchpad, where swiping moves the cursor)
+let swipe = null, suppressClick = 0;
+$('stage').addEventListener('pointerdown', e => { if (mode !== 'pad' && e.pointerType === 'touch') swipe = { x: e.clientX, y: e.clientY }; });
+$('stage').addEventListener('pointerup', e => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y; swipe = null;
+  if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.8) {
+    const i = MODES.indexOf(mode) + (dx < 0 ? 1 : -1);
+    if (i >= 0 && i < MODES.length) { suppressClick = Date.now(); setMode(MODES[i], dx < 0 ? 1 : -1); }
+  }
+});
+$('stage').addEventListener('pointercancel', () => { swipe = null; });
+
+// ================= touchpad =================
+const pad = $('pad'), glow = $('glow');
 const pointers = new Map();
 let accX = 0, accY = 0, accS = 0, timer = null;
 let last = null, startT = 0, moved = 0, maxPts = 0;
@@ -423,6 +896,11 @@ function schedule() {
   if (timer) return;
   timer = isDirect() ? requestAnimationFrame(flush) : setTimeout(flush, 33);
 }
+const scrollBy = dy => { accS += dy * 0.06 * parseFloat(scrollSpeed.value) * (natural.checked ? 1 : -1); schedule(); };
+function moveGlow(e) {
+  const r = pad.getBoundingClientRect();
+  glow.style.left = (e.clientX - r.left) + 'px'; glow.style.top = (e.clientY - r.top) + 'px';
+}
 
 pad.addEventListener('pointerdown', e => {
   e.preventDefault();
@@ -431,7 +909,8 @@ pad.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   maxPts = Math.max(maxPts, pointers.size);
   last = centroid();
-  pad.classList.add('active');
+  moveGlow(e);
+  pad.classList.add('active', 'used');
 });
 pad.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) return;
@@ -441,13 +920,11 @@ pad.addEventListener('pointermove', e => {
   const dx = c.x - last.x, dy = c.y - last.y;
   last = c;
   moved += Math.abs(dx) + Math.abs(dy);
+  moveGlow(e);
   if (pointers.size === 1) {
     const f = parseFloat(sens.value) * (1 + Math.min(Math.hypot(dx, dy), 40) * 0.07); // acceleration
-    accX += dx * f; accY += dy * f;
-  } else {
-    accS += dy * 0.06; // natural scrolling
-  }
-  schedule();
+    accX += dx * f; accY += dy * f; schedule();
+  } else scrollBy(dy);
 });
 function pointerEnd(e) {
   if (!pointers.delete(e.pointerId)) return;
@@ -464,59 +941,63 @@ pad.addEventListener('pointercancel', pointerEnd);
 pad.addEventListener('wheel', e => { e.preventDefault(); accS -= e.deltaY / 100; schedule(); }, { passive: false });
 pad.addEventListener('contextmenu', e => { e.preventDefault(); flush(); send({ t: 'c', b: 'r' }); });
 
-// ---- mouse buttons (hold L while moving on the pad to drag) ----
+// Scroll strip: one finger, smooth scrolling
+const strip = $('strip');
+let stripY = null;
+strip.addEventListener('pointerdown', e => { e.preventDefault(); strip.setPointerCapture(e.pointerId); stripY = e.clientY; strip.classList.add('active'); });
+strip.addEventListener('pointermove', e => { if (stripY == null) return; e.preventDefault(); scrollBy((e.clientY - stripY) * 1.6); stripY = e.clientY; });
+const stripEnd = () => { stripY = null; strip.classList.remove('active'); };
+strip.addEventListener('pointerup', stripEnd);
+strip.addEventListener('pointercancel', stripEnd);
+
+// Mouse buttons (hold Left click while moving on the pad to drag)
 const lbtn = $('lbtn');
-let lHeld = false;
-lbtn.addEventListener('pointerdown', e => { e.preventDefault(); lbtn.setPointerCapture(e.pointerId); lHeld = true; lbtn.classList.add('down'); flush(); send({ t: 'd' }); });
+let lHeld = false, lDownAt = 0;
+lbtn.addEventListener('pointerdown', e => { e.preventDefault(); lbtn.setPointerCapture(e.pointerId); lHeld = true; lDownAt = Date.now(); lbtn.classList.add('down'); flush(); send({ t: 'd' }); });
 const lUp = () => { if (!lHeld) return; lHeld = false; lbtn.classList.remove('down'); flush(); send({ t: 'u' }); };
 lbtn.addEventListener('pointerup', lUp);
 lbtn.addEventListener('pointercancel', lUp);
 $('rbtn').addEventListener('click', () => { flush(); send({ t: 'c', b: 'r' }); });
 
-// ---- keys ----
-document.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => send({ t: 'k', k: b.dataset.k })));
+// ================= keys (tap, or hold to repeat where it makes sense) =================
+$$('[data-k]').forEach(b => {
+  if (b.hasAttribute('data-repeat')) {
+    let t1 = null, t2 = null;
+    const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = null; b.classList.remove('down'); };
+    b.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      b.classList.add('down');
+      send({ t: 'k', k: b.dataset.k });
+      t1 = setTimeout(() => { t2 = setInterval(() => send({ t: 'k', k: b.dataset.k }), 110); }, 420);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => b.addEventListener(ev, stop));
+    b.addEventListener('click', e => { if (e.detail === 0) send({ t: 'k', k: b.dataset.k }); }); // keyboard activation
+  } else {
+    b.addEventListener('click', () => { if (Date.now() - suppressClick < 400) return; send({ t: 'k', k: b.dataset.k }); });
+  }
+});
 
-// ---- typing ----
-// On a laptop/desktop this page usually runs on the very computer it controls:
-// the text would be typed back into this page, so explain that.
-const onComputer = matchMedia('(hover: hover) and (pointer: fine)').matches;
-if (onComputer) $('txtNote').textContent = 'For your phone: text is typed into the laptop window that has focus. On this laptop itself, just type normally.';
+// ================= typing (paused feature: unchanged behaviour) =================
 let txtTimer = null, txtId = null;
-function note(text, cls) { const n = $('txtNote'); n.textContent = text; n.className = 'note' + (cls ? ' ' + cls : ''); }
+function note(text, cls) { const n = $('txtNote'); n.textContent = text; n.className = 'msg' + (cls ? ' ' + cls : ''); }
 function sendText() {
   const v = $('txt').value;
   if (!v) return;
-  if (!isDirect() && (!relayUp || agentOnline === false)) { note('Not sent: the laptop is not connected.', 'bad'); return; }
+  if (!isDirect() && (!relayUp || agentOnline === false)) { note('Not sent. The laptop is offline.', 'bad'); return; }
   txtId = Math.random().toString(36).slice(2, 8);
   send({ t: 'txt', v, id: txtId });
   $('txt').value = '';
   note('Sending…');
   clearTimeout(txtTimer);
-  txtTimer = setTimeout(() => note('No reply from the laptop. Is it awake, and is the agent updated? (run install.bat)', 'bad'), 4000);
+  txtTimer = setTimeout(() => note('The laptop did not confirm. Check that it is awake.', 'bad'), 4000);
 }
 onTyped = (id, win) => {
   if (id !== txtId) return;
   clearTimeout(txtTimer);
-  note(win ? `Typed into “${win}” on the laptop` : 'Typed on the laptop', 'ok');
+  note(win ? `Typed into ${win}` : 'Typed on the laptop', 'ok');
 };
 $('txtForm').addEventListener('submit', e => { e.preventDefault(); sendText(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
-
-// ---- pairing panel ----
-try {
-  const qr = qrcode(0, 'M'); qr.addData(link); qr.make();
-  $('qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
-} catch (e) { $('qr').textContent = 'QR unavailable'; }
-$('pairBtn').addEventListener('click', () => $('pair').classList.add('open'));
-$('pairClose').addEventListener('click', () => $('pair').classList.remove('open'));
-$('copyLink').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(link); $('copyLink').textContent = 'Copied'; } catch (e) { prompt('Copy this link', link); }
-});
-$('forget').addEventListener('click', () => {
-  if (confirm('Remove this laptop from this device? You will need the link again.')) {
-    store.del('pr-link'); location.replace(location.pathname);
-  }
-});
 })();
 </script>
 </body>

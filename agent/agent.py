@@ -67,11 +67,19 @@ KEYS = {
     "backspace": Key.backspace,
     "tab": Key.tab,
     "f": "f",  # fullscreen in YouTube / VLC / Netflix / most players
+    # presentations
+    "f5": Key.f5,
+    "pageup": Key.page_up,
+    "pagedown": Key.page_down,
+    "home": Key.home,
+    "end": Key.end,
+    "b": "b",  # black screen in PowerPoint / most slide shows
 }
 COMBOS = {
     "alttab": ([Key.alt], Key.tab),
     "showdesktop": ([Key.cmd], "d"),
     "closetab": ([Key.ctrl], "w"),
+    "presentcurrent": ([Key.shift], Key.f5),  # PowerPoint: present from current slide
 }
 
 log = logging.getLogger("phone-remote")
