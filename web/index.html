@@ -900,7 +900,7 @@ const aad = enc.encode(pairing.channel);
 const CMD = `phoneremote/${pairing.channel}/c`, STATUS = `phoneremote/${pairing.channel}/s`;
 let aesKey = null, client = null, relayUp = false, agentOnline = null, lastPong = 0, rtt = null, laptopName = '';
 let onTyped = () => {}, onApps = () => {};
-let clockOffset = 0, relaySince = 0;
+let clockOffset = 0, relaySince = 0, lastOnlineTs = 0;
 
 // ---- direct link (WebRTC data channel), set up through the encrypted relay ----
 let pc = null, dc = null, directId = null, directTimer = null;
@@ -1060,6 +1060,10 @@ function connectRelay() {
     const m = await open(payload);
     if (!m) return;
     const wasOnline = agentOnline;
+    // A stale "offline" notice (from a copy of the agent that was replaced) must not
+    // override a newer "online" one, or a working direct link.
+    if (m.online) lastOnlineTs = Math.max(lastOnlineTs, m.ts || 0);
+    else if (isDirect() || (m.ts || 0) < lastOnlineTs) return;
     agentOnline = !!m.online;
     if (m.online && !m.pong) lastPong = lastPong || Date.now();
     fromLaptop(m);

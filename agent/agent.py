@@ -515,7 +515,14 @@ class Agent:
         self.client.will_set(self.status_topic, self.status(False), qos=1, retain=True)
         self.client.connect_async(BROKER_HOST, BROKER_PORT, keepalive=30)
         self.client.loop_start()  # relay runs on its own thread, reconnecting as needed
-        await asyncio.Event().wait()
+        # Re-announce "online" regularly. When the agent is restarted, the relay
+        # publishes the old copy's "offline" notice up to ~45 s later, overwriting
+        # the new copy's "online" one; phones that connect then would think the
+        # laptop is off. Repeating the notice keeps that window to a few seconds.
+        while True:
+            await asyncio.sleep(20)
+            if self.client.is_connected():
+                self.client.publish(self.status_topic, self.status(True), qos=1, retain=True)
 
     def run(self):
         asyncio.run(self.run_async())
