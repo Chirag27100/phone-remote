@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Remote">
 <meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#16181C" media="(prefers-color-scheme: dark)">
@@ -29,6 +29,7 @@
     --pad:#FFFFFF; --pad-dot:rgba(21,23,26,.13); --pad-glow:rgba(47,107,255,.16);
     --r-lg:22px; --r-md:16px; --r-sm:12px;
     --press:scale(.96);
+    --sb:#1C1F24; /* behind the iPhone status bar (its text is white in a Home Screen app) */
   }
   /* Dark: when the phone is in dark mode (theme = Auto), or when Dark is chosen in Settings */
   @media (prefers-color-scheme: dark) {
@@ -38,6 +39,7 @@
       --accent:#6A95FF; --accent-ink:#0E1420; --accent-soft:#25314A;
       --ok:#3CC47A; --warn:#F0B43C; --bad:#F06A6A;
       --pad:#1C1F23; --pad-dot:rgba(238,240,243,.12); --pad-glow:rgba(106,149,255,.20);
+      --sb:transparent;
       color-scheme:dark;
     }
   }
@@ -47,9 +49,16 @@
     --accent:#6A95FF; --accent-ink:#0E1420; --accent-soft:#25314A;
     --ok:#3CC47A; --warn:#F0B43C; --bad:#F06A6A;
     --pad:#1C1F23; --pad-dot:rgba(238,240,243,.12); --pad-glow:rgba(106,149,255,.20);
+    --sb:transparent;
     color-scheme:dark;
   }
   :root[data-theme="light"] { color-scheme:light; }
+  /* Home Screen app on iPhone: the page runs under the status bar, whose clock and
+     battery are white. In light mode, give that strip a dark backing so they stay readable. */
+  @media (display-mode: standalone) {
+    body::before { content:""; position:fixed; z-index:70; top:0; left:0; right:0; height:env(safe-area-inset-top);
+      background:var(--sb); pointer-events:none; }
+  }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--ink);
     font:16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
@@ -1292,7 +1301,7 @@ const sheet = $('sheet');
 function screenInfo() {
   const p = $('vhProbe').children, h = i => Math.round(p[i].getBoundingClientRect().height);
   const s = getComputedStyle(p[4]), a = $('app').getBoundingClientRect(), m = document.querySelector('.modes').getBoundingClientRect();
-  return `Screen info · v3 · ${standalone ? 'home-screen app' : 'browser'} · screen ${screen.width}×${screen.height}`
+  return `Screen info · v4 · ${standalone ? 'home-screen app' : 'browser'} · screen ${screen.width}×${screen.height}`
     + ` · inner ${innerWidth}×${innerHeight} · outer ${outerWidth}×${outerHeight}`
     + ` · visual ${Math.round(visualViewport ? visualViewport.height : 0)} · client ${document.documentElement.clientHeight}`
     + ` · vh ${h(0)} lvh ${h(1)} dvh ${h(2)} svh ${h(3)} · safe top ${parseFloat(s.paddingTop)} bottom ${parseFloat(s.paddingBottom)}`
