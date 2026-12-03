@@ -224,6 +224,14 @@ class Agent:
         self.exe_paths = {}  # exe name -> full path, for icons
         self.tab_cache = {}  # browser window -> (title, when read, tabs)
         self.lanes = {}  # fast-lane id -> pointer.Lane
+        # Push updates: phones subscribe to "apps" / "np" while that tab is open,
+        # and get a message only when something changed.
+        self.subs = {"apps": {}, "np": {}}  # topic -> {phone key: (reply, expires at)}
+        self.last_sent = {}                 # topic -> fingerprint of what was last pushed
+        self.kicked = set()                 # topics with a refresh already scheduled
+        self.np_last = None                 # (track/state/volume, position, when): to spot seeking
+        self.win_watcher = winapps.WindowWatcher(lambda: self.loop.call_soon_threadsafe(self.kick, "apps"))
+        self.media_watcher = media.MediaWatcher(lambda: self.loop.call_soon_threadsafe(self.kick, "np"))
         self.gamepad = Gamepad(log)
         # Screenshots switch their thread to real-pixel (DPI-aware) mode, so they get their own
         self.screen_pool = ThreadPoolExecutor(1, thread_name_prefix="screen")
@@ -321,6 +329,10 @@ class Agent:
                 self.last_ping_log = now
                 log.info("Remote connected via %s (%s)", via, msg.get("ua", "?"))
             reply({"pong": msg.get("id"), "ts": int(now * 1000)})
+            return
+        if t == "sub":  # the phone opened (or left) the Apps or Media tab
+            self.subscribe(str(msg.get("topic", "")), bool(msg.get("on")), reply,
+                           id(channel) if channel is not None else "relay")
             return
         if t in SHARE_COMMANDS:
             asyncio.ensure_future(self.share_command(msg, reply, via))
@@ -658,8 +670,113 @@ class Agent:
         log.info("Direct link answer (%s): %s", sid[:6], summary(pc.localDescription.sdp))
         self.reply_relay({"t": "answer", "id": sid, "sdp": pc.localDescription.sdp})
 
+    # -- push updates for the Apps and Media tabs
+    SUB_TTL = 60  # seconds a subscription lasts; the phone renews it every 20 s
+
+    def subscribe(self, topic: str, on: bool, reply, key):
+        if topic not in self.subs:
+            return
+        if on:
+            self.subs[topic][key] = (reply, time.monotonic() + self.SUB_TTL)
+            self.last_sent.pop(topic, None)  # send the current state straight away
+            self.kick(topic)
+        else:
+            self.subs[topic].pop(key, None)
+        reply({"sub": topic, "on": on})
+        self.watch()
+
+    def live(self, topic: str):
+        now, subs = time.monotonic(), self.subs[topic]
+        for k in [k for k, (_, until) in subs.items() if until < now]:
+            del subs[k]
+        return [r for r, _ in subs.values()]
+
+    def watch(self):
+        """Run Windows' change watchers only while some phone is looking."""
+        if self.live("apps"):
+            self.win_watcher.start()
+        else:
+            self.win_watcher.stop()
+        if self.live("np"):
+            if self.media_watcher.mgr is None:
+                asyncio.ensure_future(self._start_media_watch())
+        elif self.media_watcher.mgr is not None:
+            self.media_watcher.stop()
+
+    async def _start_media_watch(self):
+        try:
+            await self.media_watcher.start()
+        except Exception:
+            log.exception("Media change events unavailable; the 1 s check still runs")
+
+    def kick(self, topic: str):
+        """Something may have changed: re-read it shortly (bursts of events become one read)."""
+        if topic in self.kicked:
+            return
+        self.kicked.add(topic)
+        self.loop.call_later(0.25, lambda: asyncio.ensure_future(self.refresh(topic)))
+
+    async def refresh(self, topic: str):
+        self.kicked.discard(topic)
+        if topic == "apps":
+            self.win_watcher.seen()  # report the next change again
+        subs = self.live(topic)
+        if not subs:
+            return
+        try:
+            if topic == "apps":
+                state = await self.loop.run_in_executor(self.apps_pool, self._apps_work, {"t": "wins"})
+                sig = json.dumps(state, sort_keys=True)
+            else:
+                try:
+                    np = await asyncio.wait_for(media.now_playing(), 3)
+                except Exception:
+                    np = {}
+                state = {"np": np, **(await self.loop.run_in_executor(self.apps_pool, media.get_volume))}
+                sig = self._np_sig(state)
+        except Exception:
+            log.exception("Could not refresh %s", topic)
+            return
+        if sig == self.last_sent.get(topic):
+            return  # nothing new: send nothing
+        self.last_sent[topic] = sig
+        for reply in subs:
+            try:
+                reply(state)
+            except Exception:
+                pass
+
+    def _np_sig(self, state: dict) -> str:
+        """Fingerprint of Now playing that ignores the position ticking forward,
+        but changes when the track, play/pause or volume changes, or you seek."""
+        np = dict(state.get("np") or {})
+        pos = np.pop("pos", 0)
+        base = json.dumps([np, state.get("vol"), state.get("muted")], sort_keys=True)
+        now = time.monotonic()
+        if self.np_last and self.np_last[0] == base:
+            expected = self.np_last[1] + (now - self.np_last[2] if np.get("state") == "playing" else 0)
+            if abs(pos - expected) < 2.5:
+                return self.last_sent.get("np", "")  # just time passing
+        self.np_last = (base, pos, now)
+        return f"{base}|{pos}"
+
+    async def watch_loop(self):
+        """Backstops for what Windows doesn't announce: volume and seeking (every
+        second, ~3 ms), and tabs closed in the background (every 15 s)."""
+        n = 0
+        while True:
+            await asyncio.sleep(1)
+            n += 1
+            if self.subs["np"] and self.live("np"):
+                self.kick("np")
+            if n % 15 == 0 and self.subs["apps"] and self.live("apps"):
+                self.kick("apps")
+            if n % 5 == 0:
+                self.watch()  # stop watchers once subscriptions expire
+
     async def run_async(self):
         self.loop = asyncio.get_running_loop()
+        asyncio.ensure_future(self.watch_loop())
         # "Offline" notice the relay publishes for us if we vanish
         self.client.will_set(self.status_topic, self.status(False), qos=1, retain=True)
         self.client.connect_async(BROKER_HOST, BROKER_PORT, keepalive=30)

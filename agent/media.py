@@ -87,6 +87,59 @@ def artwork(art_id: str) -> bytes:
     return _art["jpeg"] if art_id and art_id == _art["id"] else b""
 
 
+class MediaWatcher:
+    """Calls on_change() (from a Windows thread) when the playing app, the track or
+    play/pause changes, using the media service's own change events."""
+
+    def __init__(self, on_change):
+        self.on_change = on_change
+        self.mgr = None
+        self.mgr_token = None
+        self.session_tokens = []
+
+    async def start(self):
+        if self.mgr is not None:
+            return
+        from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
+        self.mgr = await Manager.request_async()
+        self.mgr_token = self.mgr.add_current_session_changed(lambda *_: self._session_changed())
+        self._attach(self.mgr.get_current_session())
+
+    def stop(self):
+        self._detach()
+        if self.mgr is not None and self.mgr_token is not None:
+            try:
+                self.mgr.remove_current_session_changed(self.mgr_token)
+            except Exception:
+                pass
+        self.mgr = self.mgr_token = None
+
+    def _session_changed(self):  # another app took over (or playback ended)
+        try:
+            self._attach(self.mgr.get_current_session())
+        except Exception:
+            pass
+        self.on_change()
+
+    def _attach(self, session):
+        self._detach()
+        if session is None:
+            return
+        fire = lambda *_: self.on_change()
+        self.session_tokens = [
+            (session.remove_media_properties_changed, session.add_media_properties_changed(fire)),  # track
+            (session.remove_playback_info_changed, session.add_playback_info_changed(fire)),        # play/pause
+        ]
+
+    def _detach(self):
+        for remove, token in self.session_tokens:
+            try:
+                remove(token)
+            except Exception:
+                pass
+        self.session_tokens = []
+
+
 def _endpoint():
     from pycaw.pycaw import AudioUtilities
     return AudioUtilities.GetSpeakers().EndpointVolume

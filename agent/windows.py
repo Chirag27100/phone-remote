@@ -7,6 +7,7 @@ Open apps and browser tabs on this Windows laptop, for the remote's "Apps" panel
   readers use), without touching the mouse
 - focus(hwnd), select_tab(hwnd, index, title): bring a window or tab forward
 - close_window(hwnd), close_tab(hwnd, index, title): close them
+- WindowWatcher: tells the agent when windows open, close or change (event hooks)
 - icon_png(exe): the app's icon as PNG bytes
 
 All functions block, so the agent calls them from a worker thread
@@ -15,6 +16,7 @@ All functions block, so the agent calls them from a worker thread
 
 import ctypes
 import struct
+import threading
 import time
 import zlib
 from ctypes import wintypes
@@ -183,6 +185,80 @@ def focus(hwnd) -> bool:
     user32.SetForegroundWindow(hwnd)
     user32.BringWindowToTop(hwnd)
     return int(user32.GetForegroundWindow() or 0) == int(hwnd.value or 0)
+
+
+# ---------------------------------------------------------------- watching for changes
+WINEVENTPROC = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND,
+                                  wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+user32.SetWinEventHook.restype = wintypes.HANDLE
+user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, WINEVENTPROC,
+                                   wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+
+# Window opened / closed / shown / hidden, title changed, came to the front, minimised / restored
+_EVENT_RANGES = [(0x0003, 0x0003), (0x0016, 0x0017), (0x8000, 0x8003), (0x800C, 0x800C)]
+_WINEVENT_OUTOFCONTEXT, _WINEVENT_SKIPOWNPROCESS = 0x0000, 0x0002
+_WM_QUIT, _GA_ROOT = 0x0012, 2
+
+
+class WindowWatcher:
+    """Calls on_change() (from its own thread) when the set of open windows, their
+    titles, or which one is in front changes, using Windows event hooks instead of
+    asking every few seconds. Calls are throttled: after one, the next only comes
+    once the owner has called seen()."""
+
+    def __init__(self, on_change):
+        self.on_change = on_change
+        self.thread_id = None
+        self._waiting = False
+        self._proc = WINEVENTPROC(self._event)  # keep a reference: Windows calls it
+
+    @property
+    def running(self):
+        return self.thread_id is not None
+
+    def start(self):
+        if not self.running:
+            threading.Thread(target=self._run, name="window-watch", daemon=True).start()
+
+    def stop(self):
+        if self.running:
+            user32.PostThreadMessageW(self.thread_id, _WM_QUIT, 0, 0)
+
+    def seen(self):
+        """The owner has re-read the windows: report the next change again."""
+        self._waiting = False
+
+    def _event(self, hook, event, hwnd, id_object, id_child, thread, ms):
+        if id_object != 0 or id_child != 0 or not hwnd or self._waiting:
+            return  # only whole windows (not buttons, carets, scroll bars...)
+        if event in (0x8002, 0x8003, 0x800C) and user32.GetAncestor(hwnd, _GA_ROOT) != hwnd:
+            return  # shown / hidden / renamed: top-level windows only
+        self._waiting = True
+        try:
+            self.on_change()
+        except Exception:
+            self._waiting = False
+
+    def _run(self):
+        self.thread_id = kernel32.GetCurrentThreadId()
+        hooks = [user32.SetWinEventHook(a, b, None, self._proc, 0, 0,
+                                        _WINEVENT_OUTOFCONTEXT | _WINEVENT_SKIPOWNPROCESS)
+                 for a, b in _EVENT_RANGES]
+        try:
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:  # the hooks need a message loop
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            for h in hooks:
+                if h:
+                    user32.UnhookWinEvent(h)
+            self.thread_id = None
 
 
 # ---------------------------------------------------------------- browser tabs

@@ -1104,7 +1104,13 @@ async function startDirect() {
   const id = directId = Math.random().toString(36).slice(2, 12);
   const conn = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
   const ch = dc = conn.createDataChannel('remote', { ordered: true });
-  ch.onopen = () => { if (dc === ch) { rtt = null; ping(); render(); } };
+  ch.onopen = () => {
+    if (dc !== ch) return;
+    rtt = null; ping(); render();
+    // Move push updates from the relay to the direct link
+    for (const topic of ['apps', 'np']) if (subAck[topic]) sendRelay({ t: 'sub', topic, on: false });
+    subscribeTabs();
+  };
   ch.onclose = () => { if (dc === ch) { render(); retryDirect(3000); } };
   ch.onmessage = e => { try { fromLaptop(JSON.parse(e.data)); } catch (err) {} };
   const bulk = bc = conn.createDataChannel('bulk', { ordered: true });
@@ -1223,6 +1229,7 @@ function fromLaptop(m) {
   if (m.np !== undefined || m.vol !== undefined || m.artid !== undefined || m.opened !== undefined || m.clipped !== undefined
       || m.clip !== undefined || m.revealed !== undefined || m.shareError) onShare(m);
   if (m.power !== undefined) onPower(m);
+  if (m.sub) subAck[m.sub] = m.on ? Date.now() : 0; // the laptop will push this tab's changes
   if (m.pong && pings[m.pong]) {
     rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
     clockOffset = Math.round(m.ts - (Date.now() - rtt / 2)); // laptop clock minus ours
@@ -1256,7 +1263,7 @@ function connectRelay() {
     agentOnline = !!m.online;
     if (m.online && !m.pong) lastPong = lastPong || Date.now();
     fromLaptop(m);
-    if (agentOnline && !wasOnline) { startDirect(); sendMouseMode(); } // laptop is there: try the fast path
+    if (agentOnline && !wasOnline) { startDirect(); sendMouseMode(); subscribeTabs(); } // laptop is there
   });
 }
 const pings = {};
@@ -1392,6 +1399,7 @@ function setMode(next, dir = 0) {
   if (mode === 'game') setTimeout(() => { renderGp(); gpQuery(); });
   if (mode === 'media') setTimeout(() => requestNp(true));
   if (mode !== 'pad') setTimeout(() => setPreview(false, true));
+  setTimeout(subscribeTabs); // push updates for the tab now showing
 }
 function positionThumb(i = MODES.indexOf(mode)) {
   // Works for the bottom bar, the landscape rail and the laptop sidebar alike
@@ -1550,16 +1558,30 @@ $('appsRefresh').addEventListener('click', () => {
   const b = $('appsRefresh'); b.classList.remove('spin'); void b.offsetWidth; b.classList.add('spin');
   requestApps(true);
 });
-setInterval(() => requestApps(false), 3000);
+setInterval(() => { if (!pushing('apps')) requestApps(false); }, 3000); // only for an older laptop helper
 
 // ================= now playing + volume (Media tab) =================
 let np = null, npAt = 0, npTimer = null, volDragging = false, artShown = '';
 function requestNp() {
   clearTimeout(npTimer);
   if (mode !== 'media' || document.hidden) return;
-  if (isDirect() || (relayUp && agentOnline)) send({ t: 'np' });
+  // With push updates the laptop sends changes itself; only an older laptop helper is asked
+  if (!pushing('np') && (isDirect() || (relayUp && agentOnline))) send({ t: 'np' });
   npTimer = setTimeout(requestNp, 2500);
 }
+
+// ---- push updates: while Apps or Media is open, the laptop sends changes itself ----
+const subAck = { apps: 0, np: 0 }; // when the laptop last confirmed each subscription
+const pushing = topic => Date.now() - subAck[topic] < 45000;
+function subscribeTabs() {
+  const reach = isDirect() || (relayUp && agentOnline);
+  for (const [topic, tab] of [['apps', 'apps'], ['np', 'media']]) {
+    if (mode === tab && !document.hidden && reach) send({ t: 'sub', topic, on: true });
+    else if (subAck[topic]) { if (reach) send({ t: 'sub', topic, on: false }); subAck[topic] = 0; }
+  }
+}
+setInterval(subscribeTabs, 20000); // renew (the laptop forgets a subscription after 60 s)
+document.addEventListener('visibilitychange', subscribeTabs);
 function renderNp() {
   const has = np && np.title;
   $('npTitle').textContent = has ? np.title : 'Nothing playing';
