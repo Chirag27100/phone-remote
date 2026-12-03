@@ -904,8 +904,14 @@
         <button class="btn danger" id="forget">Remove</button></div>
     </div>
     <p class="section-note">To cut off every paired device, run <code>pair.bat --new-key</code> on the laptop.</p>
+    <p class="section-note" id="screenInfo"></p>
   </div>
 </dialog>
+<!-- probes for what the browser thinks the screen size is (Screen info) -->
+<div id="vhProbe" aria-hidden="true" style="position:fixed;left:-9px;top:0;width:1px;pointer-events:none;visibility:hidden">
+  <div style="height:100vh"></div><div style="height:100lvh"></div><div style="height:100dvh"></div><div style="height:100svh"></div>
+  <div style="padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)"></div>
+</div>
 
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
@@ -1282,7 +1288,21 @@ showLat.checked = store.get('showLat') !== '0';
 showLat.addEventListener('change', () => { store.set('showLat', showLat.checked ? '1' : '0'); renderLat(); });
 
 const sheet = $('sheet');
-const openSheet = () => { render(); if (sheet.showModal) sheet.showModal(); else sheet.setAttribute('open', ''); };
+// What this device reports about its screen (to fix layout gaps on iPhone Home Screen apps)
+function screenInfo() {
+  const p = $('vhProbe').children, h = i => Math.round(p[i].getBoundingClientRect().height);
+  const s = getComputedStyle(p[4]), a = $('app').getBoundingClientRect(), m = document.querySelector('.modes').getBoundingClientRect();
+  return `Screen info · v3 · ${standalone ? 'home-screen app' : 'browser'} · screen ${screen.width}×${screen.height}`
+    + ` · inner ${innerWidth}×${innerHeight} · outer ${outerWidth}×${outerHeight}`
+    + ` · visual ${Math.round(visualViewport ? visualViewport.height : 0)} · client ${document.documentElement.clientHeight}`
+    + ` · vh ${h(0)} lvh ${h(1)} dvh ${h(2)} svh ${h(3)} · safe top ${parseFloat(s.paddingTop)} bottom ${parseFloat(s.paddingBottom)}`
+    + ` · app ${Math.round(a.top)}–${Math.round(a.bottom)} · tabs end ${Math.round(m.bottom)}`;
+}
+const openSheet = () => {
+  render();
+  $('screenInfo').textContent = screenInfo();
+  if (sheet.showModal) sheet.showModal(); else sheet.setAttribute('open', '');
+};
 $('settingsBtn').addEventListener('click', openSheet);
 $('conn').addEventListener('click', openSheet);
 $('sheetClose').addEventListener('click', () => sheet.close());
