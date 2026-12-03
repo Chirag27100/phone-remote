@@ -168,7 +168,7 @@
     transition:transform .22s cubic-bezier(.3,.7,.2,1); }
 
   /* ================= touchpad mode ================= */
-  .m-pad { grid-template-columns:1fr 46px; grid-template-rows:auto 1fr 64px; grid-template-areas:"type type" "pad strip" "btns btns"; }
+  .m-pad { grid-template-columns:1fr 46px; grid-template-rows:1fr 64px auto; grid-template-areas:"pad strip" "btns btns" "type type"; }
   #pad { grid-area:pad; position:relative; overflow:hidden; border-radius:var(--r-lg); touch-action:none; cursor:crosshair;
     background-color:var(--pad); box-shadow:inset 0 0 0 1px var(--line);
     background-image:radial-gradient(circle, var(--pad-dot) 1px, transparent 1.4px); background-size:14px 14px; background-position:center; }
@@ -253,7 +253,7 @@
       "esc  tab  alttab desk"
       "bksp up   space  enter"
       "left down right  enter"; }
-  .m-pad.with-keys { grid-template-rows:auto 1fr 56px auto; grid-template-areas:"type type" "pad strip" "btns btns" "kbd kbd"; }
+  .m-pad.with-keys { grid-template-rows:1fr 56px auto auto; grid-template-areas:"pad strip" "btns btns" "type type" "kbd kbd"; }
   .m-pad.with-keys .kbd { display:grid; }
   .kbd .key { min-height:0; padding:4px; gap:2px; }
   .kbd .key small { font-size:11.5px; }
@@ -428,7 +428,7 @@
     .modes button { height:auto; min-height:40px; }
     .modes .thumb { width:calc(100% - 8px); height:calc((100% - 8px) / 5); }
 
-    .m-pad { grid-template-columns:1fr 50px 112px; grid-template-rows:auto 1fr 1fr; grid-template-areas:"type type type" "pad strip l" "pad strip r"; }
+    .m-pad { grid-template-columns:1fr 50px 112px; grid-template-rows:1fr 1fr auto; grid-template-areas:"pad strip l" "pad strip r" "type type type"; }
     .m-pad .btns { display:contents; }
     .m-pad .btns #lbtn { grid-area:l; } .m-pad .btns #rbtn { grid-area:r; }
 
@@ -447,8 +447,8 @@
     .apps-list { grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); }
 
     /* keys open: they sit beside the pad, clicks move under it */
-    .m-pad.with-keys { grid-template-columns:1fr 46px minmax(300px, 1.05fr); grid-template-rows:auto 1fr 48px;
-      grid-template-areas:"type type kbd" "pad strip kbd" "btns btns kbd"; }
+    .m-pad.with-keys { grid-template-columns:1fr 46px minmax(300px, 1.05fr); grid-template-rows:1fr 48px auto;
+      grid-template-areas:"pad strip kbd" "btns btns kbd" "type type kbd"; }
     .m-pad.with-keys .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
     .m-pad.with-keys .btns #lbtn, .m-pad.with-keys .btns #rbtn { grid-area:auto; }
     .m-pad.with-keys .kbd { grid-template-rows:repeat(3, 1fr); gap:6px; }
@@ -481,7 +481,7 @@
 
     /* stage: each mode gets a layout that uses the width */
     .stage { min-width:0; }
-    .m-pad { grid-template-columns:1fr 60px; grid-template-rows:auto 1fr 76px; gap:14px; }
+    .m-pad { grid-template-columns:1fr 60px; grid-template-rows:1fr 76px auto; gap:14px; }
     .m-pad .btns { gap:14px; }
     .key:hover { filter:brightness(.97); }
 
@@ -501,8 +501,8 @@
     .win:hover, .tab:hover { background:var(--raised); }
 
     /* keys open on a big screen: a key panel to the right of the pad */
-    .m-pad.with-keys { grid-template-columns:1fr 60px minmax(380px, 0.75fr); grid-template-rows:auto 1fr 76px;
-      grid-template-areas:"type type kbd" "pad strip kbd" "btns btns kbd"; }
+    .m-pad.with-keys { grid-template-columns:1fr 60px minmax(380px, 0.75fr); grid-template-rows:1fr 76px auto;
+      grid-template-areas:"pad strip kbd" "btns btns kbd" "type type kbd"; }
     .m-pad.with-keys .kbd { grid-template-rows:repeat(3, minmax(64px, 96px)); gap:12px; align-content:center; }
     .typer .field input, .typer .btn { height:48px; }
   }
@@ -670,15 +670,6 @@
   <main class="stage" id="stage">
     <!-- Touchpad -->
     <section class="mode m-pad" data-mode="pad" hidden>
-      <!-- Typing sits at the top: when the iPhone keyboard opens it covers the bottom,
-           so the text box and the touchpad below it both stay usable -->
-      <div class="typer">
-        <form class="field" id="txtForm" autocomplete="off">
-          <input id="txt" placeholder="Type text for the laptop" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Text to type on the laptop">
-          <button class="btn" type="submit">Send</button>
-        </form>
-        <div id="txtNote" class="msg" role="status"></div>
-      </div>
       <div id="pad"><img class="shot" id="padShot" alt="" hidden><div class="glow" id="glow"></div><div class="lat" id="lat" hidden></div>
         <div class="pad-tools">
           <button class="prev-btn" id="prevBtn" aria-pressed="false" aria-label="Show the laptop screen"><svg class="ic"><use href="#i-eye"/></svg><span>Screen</span></button>
@@ -689,6 +680,14 @@
       <div class="btns">
         <button class="key" id="lbtn">Left click</button>
         <button class="key" id="rbtn">Right click</button>
+      </div>
+      <!-- Typing, always available under the touchpad (no need to open Keys) -->
+      <div class="typer">
+        <form class="field" id="txtForm" autocomplete="off">
+          <input id="txt" placeholder="Type text for the laptop" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Text to type on the laptop">
+          <button class="btn" type="submit">Send</button>
+        </form>
+        <div id="txtNote" class="msg" role="status"></div>
       </div>
       <!-- Keys and typing, shown under (or beside) the touchpad -->
       <div class="kbd">
