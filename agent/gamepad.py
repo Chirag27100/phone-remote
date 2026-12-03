@@ -1,5 +1,8 @@
 """
-Virtual PS4 (DualShock 4) controller for the remote's Game mode.
+Virtual game controller for the remote's Game mode: a PS4 DualShock 4 (modern
+games, PlayStation prompts) or an Xbox 360 pad (older games and mods such as
+GInput for the classic GTA trilogy, which only read Xbox-style controllers).
+The phone picks which; switching unplugs one and plugs in the other.
 
 The phone sends the whole controller state (buttons, sticks, triggers) about
 30 times a second over the fast lane, with a sequence number. Each message
@@ -18,6 +21,7 @@ BITS = [  # bit order the page uses
     "cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2",
     "share", "options", "l3", "r3", "ps", "touchpad", "up", "down", "left", "right",
 ]
+KINDS = {"ds4": "PS4", "x360": "Xbox 360"}
 RELEASE_AFTER = 0.5     # seconds without updates before everything is let go
 UNPLUG_AFTER = 300.0    # seconds idle before the virtual controller is removed
 
@@ -37,6 +41,7 @@ class Gamepad:
         self.log = log
         self.lock = threading.Lock()
         self.pad = None
+        self.kind = None  # "ds4" or "x360", whichever is plugged in
         self.key = None   # which phone (fast-lane id) is driving it
         self.n = -1
         self.last = 0.0
@@ -45,11 +50,11 @@ class Gamepad:
         self.usage_logged = time.monotonic()
         threading.Thread(target=self._watchdog, name="gamepad", daemon=True).start()
 
-    def available(self):
+    def available(self, kind: str = "ds4"):
         """None if a controller can be created, else a short reason."""
         try:
             with self.lock:
-                self._ensure()
+                self._ensure(kind)
             return None
         except ImportError:
             return "missing-lib"
@@ -57,12 +62,18 @@ class Gamepad:
             self.log.warning("Virtual controller unavailable: %s", e)
             return "missing-driver"
 
-    def _ensure(self):  # lock held
+    def _ensure(self, kind: str = None):  # lock held
+        kind = kind if kind in KINDS else (self.kind or "ds4")
+        if self.pad is not None and self.kind != kind:
+            self.pad = None  # unplugs it (vgamepad removes it when the object goes away)
+            self.log.info("Virtual %s controller unplugged (switching)", KINDS[self.kind])
         if self.pad is None:
-            self.pad = _lib().VDS4Gamepad()
+            vg = _lib()
+            self.pad = vg.VX360Gamepad() if kind == "x360" else vg.VDS4Gamepad()
+            self.kind = kind
             self.last = time.monotonic()  # count idle time from now, not from never
             self.neutral = True
-            self.log.info("Virtual PS4 controller plugged in")
+            self.log.info("Virtual %s controller plugged in", KINDS[kind])
 
     def apply(self, key: str, m: dict):
         with self.lock:
@@ -72,7 +83,7 @@ class Gamepad:
             if n <= self.n:
                 return  # older than what we already have
             self.n = n
-            self._ensure()
+            self._ensure("x360" if m.get("ty") == "x360" else "ds4")
             self._set(int(m.get("b", 0)),
                       m.get("lx", 0) / 1000, m.get("ly", 0) / 1000,
                       m.get("rx", 0) / 1000, m.get("ry", 0) / 1000,
@@ -88,6 +99,11 @@ class Gamepad:
         u["right stick"] = max(u.get("right stick", 0), abs(rx) + abs(ry))
         for name in on:
             u.setdefault("buttons", set()).add(name)
+        l2 = max(l2, 1.0 if "l2" in on else 0.0)
+        r2 = max(r2, 1.0 if "r2" in on else 0.0)
+        if self.kind == "x360":
+            self._set_x360(on, lx, ly, rx, ry, l2, r2)
+            return
         p = self.pad
         p.reset()
         for name, button in (
@@ -104,8 +120,6 @@ class Gamepad:
         if "touchpad" in on:
             p.press_special_button(special_button=S.DS4_SPECIAL_BUTTON_TOUCHPAD)
         # Triggers: analog value, plus the digital "pressed" bit games also read
-        l2 = max(l2, 1.0 if "l2" in on else 0.0)
-        r2 = max(r2, 1.0 if "r2" in on else 0.0)
         if l2 > 0.05:
             p.press_button(button=B.DS4_BUTTON_TRIGGER_LEFT)
         if r2 > 0.05:
@@ -127,6 +141,32 @@ class Gamepad:
         # Screen coordinates: +y is down, which is also "down" on a DS4 stick
         p.left_joystick_float(x_value_float=clamp(lx), y_value_float=clamp(ly))
         p.right_joystick_float(x_value_float=clamp(rx), y_value_float=clamp(ry))
+        p.update()
+        self.neutral = not on and not (abs(lx) + abs(ly) + abs(rx) + abs(ry) + l2 + r2)
+
+    def _set_x360(self, on, lx, ly, rx, ry, l2, r2):  # lock held
+        """Same controls on an Xbox 360 pad: ✕=A ○=B □=X △=Y, Share=Back, Options=Start, PS=Guide."""
+        X = _lib().XUSB_BUTTON
+        p = self.pad
+        p.reset()
+        for name, button in (
+            ("cross", X.XUSB_GAMEPAD_A), ("circle", X.XUSB_GAMEPAD_B),
+            ("square", X.XUSB_GAMEPAD_X), ("triangle", X.XUSB_GAMEPAD_Y),
+            ("l1", X.XUSB_GAMEPAD_LEFT_SHOULDER), ("r1", X.XUSB_GAMEPAD_RIGHT_SHOULDER),
+            ("share", X.XUSB_GAMEPAD_BACK), ("touchpad", X.XUSB_GAMEPAD_BACK),  # no touchpad on Xbox
+            ("options", X.XUSB_GAMEPAD_START), ("ps", X.XUSB_GAMEPAD_GUIDE),
+            ("l3", X.XUSB_GAMEPAD_LEFT_THUMB), ("r3", X.XUSB_GAMEPAD_RIGHT_THUMB),
+            ("up", X.XUSB_GAMEPAD_DPAD_UP), ("down", X.XUSB_GAMEPAD_DPAD_DOWN),
+            ("left", X.XUSB_GAMEPAD_DPAD_LEFT), ("right", X.XUSB_GAMEPAD_DPAD_RIGHT),
+        ):
+            if name in on:
+                p.press_button(button=button)
+        p.left_trigger_float(value_float=min(1.0, max(0.0, l2)))
+        p.right_trigger_float(value_float=min(1.0, max(0.0, r2)))
+        clamp = lambda v: min(1.0, max(-1.0, float(v)))
+        # Xbox sticks count "up" as positive; the phone's screen counts down as positive
+        p.left_joystick_float(x_value_float=clamp(lx), y_value_float=clamp(-ly))
+        p.right_joystick_float(x_value_float=clamp(rx), y_value_float=clamp(-ry))
         p.update()
         self.neutral = not on and not (abs(lx) + abs(ly) + abs(rx) + abs(ry) + l2 + r2)
 
@@ -155,4 +195,4 @@ class Gamepad:
                 if idle > UNPLUG_AFTER:
                     self.pad = None  # vgamepad unplugs it when the object goes away
                     self.key = None
-                    self.log.info("Virtual PS4 controller unplugged (idle)")
+                    self.log.info("Virtual %s controller unplugged (idle)", KINDS.get(self.kind, ""))

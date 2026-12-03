@@ -301,6 +301,8 @@
   .btn.big { height:56px; min-width:220px; font-size:17px; }
   .btn:disabled { opacity:.4; cursor:default; }
   .game-tip { font-size:13.5px; }
+  #padTypeSeg { grid-template-columns:1fr 1fr; min-width:240px; }
+  #padTypeSeg button { padding:9px 14px; font-size:15px; }
 
   #gamepad { position:fixed; inset:0; z-index:50; background:var(--bg); touch-action:none; user-select:none; -webkit-user-select:none;
     -webkit-touch-callout:none; overflow:hidden;
@@ -733,7 +735,11 @@
       <div class="game-card">
         <svg class="ic game-art"><use href="#i-game"/></svg>
         <h2>Controller</h2>
-        <p>Your laptop sees a PS4 controller, so games show PlayStation buttons and give you analog movement and aim assist.</p>
+        <div class="seg" id="padTypeSeg" role="radiogroup" aria-label="Controller type">
+          <button role="radio" data-pad="ds4">PS4</button>
+          <button role="radio" data-pad="x360">Xbox 360</button>
+        </div>
+        <p id="padTypeNote"></p>
         <div class="game-status" id="gpStatus" role="status">Checking the laptop…</div>
         <button class="btn primary big" id="gpStart">Start controller</button>
         <p class="game-tip">Hold your phone sideways. Drag anywhere on the left half to move and on the right half to aim.</p>
@@ -1648,10 +1654,31 @@ function gpSend() {
   gs.n++;
   const r = v => Math.round(Math.max(-1, Math.min(1, v)) * 1000);
   const m = { t: 'G', k: lane.k, n: gs.n, b: gs.b, lx: r(gs.lx), ly: r(gs.ly), rx: r(gs.rx), ry: r(gs.ry),
-    l2: gs.b >> 6 & 1 ? 1000 : 0, r2: gs.b >> 7 & 1 ? 1000 : 0 };
+    l2: gs.b >> 6 & 1 ? 1000 : 0, r2: gs.b >> 7 & 1 ? 1000 : 0, ty: padType() };
   try { fc.send(JSON.stringify(m)); } catch (e) {}
 }
-function gpQuery() { if (isFast()) try { fc.send(JSON.stringify({ t: 'gpq' })); } catch (e) {} }
+function gpQuery() { if (isFast()) try { fc.send(JSON.stringify({ t: 'gpq', ty: padType() })); } catch (e) {} }
+
+// Which controller the laptop sees: PS4 (modern games) or Xbox 360 (older games,
+// and mods like GInput for the classic GTA trilogy that only read Xbox pads)
+function padType() { return store.get('padType') === 'x360' ? 'x360' : 'ds4'; }
+const PAD_NOTES = {
+  ds4: 'Your laptop sees a PS4 controller, so games show PlayStation buttons and give you analog movement and aim assist.',
+  x360: 'Your laptop sees an Xbox 360 controller, for older games and mods that only read Xbox pads (like GInput for the GTA trilogy). Buttons map ✕ = A, ○ = B, □ = X, △ = Y.',
+};
+function renderPadType() {
+  const t = padType();
+  $$('#padTypeSeg button').forEach(b => b.setAttribute('aria-checked', b.dataset.pad === t));
+  $('padTypeNote').textContent = PAD_NOTES[t];
+}
+$$('#padTypeSeg button').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.pad === padType()) return;
+  store.set('padType', b.dataset.pad);
+  renderPadType();
+  gpReady = null; renderGp();
+  gpQuery(); // the laptop unplugs one controller and plugs in the other
+}));
+renderPadType();
 function renderGp() {
   const el = $('gpStatus'), start = $('gpStart');
   let cls = 'bad', text;
@@ -1659,7 +1686,7 @@ function renderGp() {
   else if (!isDirect()) text = 'Connect on the same Wi-Fi as the laptop. The controller needs the direct link.';
   else if (!isFast()) text = 'Update the laptop helper (run install.bat again) to use the controller.';
   else if (gpReady === null) { cls = ''; text = 'Checking the laptop…'; }
-  else if (gpReady === true) { cls = 'ok'; text = 'Ready. The laptop has a PS4 controller plugged in.'; }
+  else if (gpReady === true) { cls = 'ok'; text = `Ready. The laptop has ${padType() === 'x360' ? 'an Xbox 360' : 'a PS4'} controller plugged in.`; }
   else if (gpReady === 'missing-driver') text = 'The laptop needs the free ViGEmBus controller driver. Run install.bat again and accept the driver install.';
   else text = 'Run install.bat again on the laptop to add controller support.';
   el.textContent = text;

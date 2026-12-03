@@ -486,10 +486,10 @@ class Agent:
                 state["sent"] = now
                 channel.send(json.dumps({"t": "ms", "got": lane.received, "lost": lane.lost, "late": lane.late}))
 
-        def gamepad_status():
-            err = self.gamepad.available()
+        def gamepad_status(kind):
+            err = self.gamepad.available(kind)
             if channel.readyState == "open":
-                channel.send(json.dumps({"t": "gp", "ok": err is None, "err": err}))
+                channel.send(json.dumps({"t": "gp", "ok": err is None, "err": err, "ty": self.gamepad.kind}))
             return err
 
         @channel.on("message")
@@ -501,13 +501,13 @@ class Agent:
                     key = str(m.get("k", ""))
                     if state.get("gp") != key:  # first state from this phone: say if it works
                         state["gp"] = key
-                        state["gp_err"] = gamepad_status()
+                        state["gp_err"] = gamepad_status(m.get("ty"))
                         log.info("Game mode started (%s)", "controller ready" if not state["gp_err"] else state["gp_err"])
                     if not state["gp_err"]:
                         self.gamepad.apply(key, m)
                     return
                 if t == "gpq":  # page asks whether the controller can work
-                    state["gp_err"] = gamepad_status()
+                    state["gp_err"] = gamepad_status(m.get("ty"))
                     return
                 if t != "M":
                     return
