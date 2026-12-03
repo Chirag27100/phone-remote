@@ -924,8 +924,9 @@
   </div>
 </dialog>
 
-<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<!-- Libraries are hosted with the app (one connection, cached for good under versioned names) -->
+<script src="/vendor/mqtt-lite-1.0.js"></script>
+<script src="/vendor/qrcode-1.4.4.min.js"></script>
 <script>
 (() => {
 const BROKER = 'wss://broker.emqx.io:8084/mqtt';
@@ -994,7 +995,7 @@ $('pasteForm').addEventListener('submit', e => {
 
 // QR scanner. iPhone Safari has no built-in QR decoder for web pages, so jsQR
 // is loaded the first time the scanner opens; browsers with BarcodeDetector use that.
-const JSQR_URL = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+const JSQR_URL = '/vendor/jsQR-1.4.0.js';
 let camStream = null, scanning = false;
 const loadScript = src => new Promise((res, rej) => {
   if (document.querySelector(`script[src="${src}"]`)) return res();
@@ -1235,7 +1236,7 @@ async function start() {
 }
 function connectRelay() {
   if (client) { try { client.end(true); } catch (e) {} relayUp = false; }
-  client = mqtt.connect(BROKER, {
+  client = mqttLite.connect(BROKER, {
     clientId: 'pr-web-' + Math.random().toString(16).slice(2, 10),
     keepalive: 30, reconnectPeriod: 1500, connectTimeout: 10000, clean: true,
   });
@@ -1460,7 +1461,8 @@ onApps = m => {
   if (m.wins) { appsPending = false; appsError = ''; appsData = m.wins; renderApps(); }
   if (m.appsError) { appsPending = false; appsError = m.appsError; renderApps(); }
   if (m.icon !== undefined && m.png) {
-    icons[m.icon] = 'data:image/png;base64,' + m.png;
+    delete icons[m.icon]; icons[m.icon] = 'data:image/png;base64,' + m.png; // newest last
+    for (const k of Object.keys(icons).slice(0, -60)) delete icons[k];       // keep the 60 most recent apps
     store.set('icons', JSON.stringify(icons));
     $$(`.appicon[data-exe="${CSS.escape(m.icon)}"]`).forEach(el => { el.innerHTML = `<img alt="" src="${icons[m.icon]}">`; });
   }
@@ -1572,10 +1574,41 @@ function renderNp() {
   const art = $('npArt');
   if (!has || !np.art) { art.classList.remove('has'); art.style.backgroundImage = ''; artShown = ''; }
   else if (np.art !== artShown) {
-    const cached = store.get('art:' + np.art);
-    if (cached) { art.style.backgroundImage = `url(${cached})`; art.classList.add('has'); artShown = np.art; }
-    else send({ t: 'art', id: np.art });
+    const id = artShown = np.art;
+    artGet(id).then(u => { if (!np || np.art !== id) return; if (u) showArt(u); else send({ t: 'art', id }); });
   }
+}
+const showArt = u => { const a = $('npArt'); a.style.backgroundImage = `url(${u})`; a.classList.add('has'); };
+
+// Artwork cache: the browser's Cache Storage (roomy), not localStorage (5 MB, shared with
+// settings). Only the ART_KEEP most recent covers are kept.
+const ART_CACHE = 'pr-art', ART_KEEP = 50, artMem = new Map(); // id -> object URL
+const artKey = id => location.origin + '/__art/' + encodeURIComponent(id);
+for (let i = localStorage.length - 1; i >= 0; i--) { // one-time: drop covers the old version kept in localStorage
+  try { const k = localStorage.key(i); if (k && k.startsWith('art:')) localStorage.removeItem(k); } catch (e) {}
+}
+async function artTouch(id, cache) {
+  let order = [];
+  try { order = JSON.parse(store.get('artOrder') || '[]'); } catch (e) {}
+  order = order.filter(x => x !== id); order.push(id);
+  const old = order.splice(0, Math.max(0, order.length - ART_KEEP));
+  store.set('artOrder', JSON.stringify(order));
+  for (const x of old) { try { await cache.delete(artKey(x)); } catch (e) {} const u = artMem.get(x); if (u) URL.revokeObjectURL(u); artMem.delete(x); }
+}
+async function artGet(id) {
+  if (artMem.has(id)) return artMem.get(id);
+  try {
+    const cache = await caches.open(ART_CACHE), hit = await cache.match(artKey(id));
+    if (hit) { const u = URL.createObjectURL(await hit.blob()); artMem.set(id, u); artTouch(id, cache); return u; }
+  } catch (e) {}
+  return null;
+}
+async function artPut(id, b64) {
+  const blob = new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: 'image/jpeg' });
+  const u = URL.createObjectURL(blob);
+  artMem.set(id, u);
+  try { const cache = await caches.open(ART_CACHE); await cache.put(artKey(id), new Response(blob)); await artTouch(id, cache); } catch (e) {}
+  return u;
 }
 setInterval(() => { if (mode === 'media' && np && np.state === 'playing') renderNp(); }, 1000);
 function showVol(v, muted) {
@@ -1635,9 +1668,8 @@ onShare = m => {
   if (m.np !== undefined) { np = m.np && m.np.title ? m.np : null; npAt = Date.now(); renderNp(); }
   if (m.vol !== undefined) showVol(m.vol, m.muted);
   if (m.artid !== undefined && m.data) {
-    const url = 'data:image/jpeg;base64,' + m.data;
-    try { store.set('art:' + m.artid, url); } catch (e) {}
-    if (np && np.art === m.artid) { const a = $('npArt'); a.style.backgroundImage = `url(${url})`; a.classList.add('has'); artShown = m.artid; }
+    const id = m.artid;
+    artPut(id, m.data).then(u => { if (np && np.art === id) showArt(u); });
   }
   if (m.opened !== undefined) shareNote(m.opened ? 'Opened on the laptop.' : 'Only web links (http or https) can be opened.', m.opened ? 'ok' : 'bad');
   if (m.clipped !== undefined) shareNote(m.clipped ? "Copied to the laptop's clipboard. Press Ctrl+V there." : "Couldn't reach the laptop's clipboard. Try again.", m.clipped ? 'ok' : 'bad');

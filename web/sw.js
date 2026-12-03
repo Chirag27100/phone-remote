@@ -1,16 +1,17 @@
 // Phone Remote service worker: makes the app installable and lets it open
 // instantly (and offline). The page itself is fetched fresh when online so
 // updates arrive on the next launch; libraries and icons come from the cache.
-const CACHE = 'phone-remote-v9';
+const CACHE = 'phone-remote-v10';
+const KEEP = [CACHE, 'pr-art'];  // pr-art: Now playing covers, managed by the page
 const SHELL = [
   '/',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/apple-touch-icon.png',
-  'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js',
-  'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js',
+  '/vendor/mqtt-lite-1.0.js',
+  '/vendor/qrcode-1.4.4.min.js',
+  // the QR scanner library (jsQR) is cached the first time the scanner is opened
 ];
 
 self.addEventListener('install', e => {
@@ -20,14 +21,14 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => !KEEP.includes(k)).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET') return;
+  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   // The page: network first (fresh code), cache when offline
   if (req.mode === 'navigate') {
     e.respondWith(
@@ -37,6 +38,9 @@ self.addEventListener('fetch', e => {
     );
     return;
   }
-  // Versioned libraries and icons: cache first
-  e.respondWith(caches.match(req).then(hit => hit || fetch(req)));
+  // Libraries (versioned names) and icons: cache first, and keep what was fetched
+  e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+    return res;
+  })));
 });
