@@ -135,12 +135,12 @@
   @keyframes modeIn { from { opacity:0; transform:translateX(var(--from, 0)); } }
 
   /* mode switcher: segmented control with a sliding highlight */
-  .modes { grid-area:modes; position:relative; display:grid; grid-template-columns:repeat(6, 1fr);
+  .modes { grid-area:modes; position:relative; display:grid; grid-template-columns:repeat(5, 1fr);
     background:var(--raised); border-radius:18px; padding:4px; }
   .modes button { position:relative; z-index:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
     height:52px; border:0; background:none; color:var(--muted); font-size:11.5px; font-weight:600; cursor:pointer; border-radius:14px; }
   .modes button[aria-selected="true"] { color:var(--ink); }
-  .modes .thumb { position:absolute; z-index:0; top:4px; left:4px; height:52px; width:calc((100% - 8px) / 6);
+  .modes .thumb { position:absolute; z-index:0; top:4px; left:4px; height:52px; width:calc((100% - 8px) / 5);
     background:var(--surface); border-radius:14px; box-shadow:0 1px 2px rgba(0,0,0,.08), inset 0 0 0 1px var(--line);
     transition:transform .22s cubic-bezier(.3,.7,.2,1); }
 
@@ -224,20 +224,29 @@
   .seg button[aria-checked="true"] { background:var(--surface); color:var(--ink); box-shadow:0 1px 2px rgba(0,0,0,.1); }
 
   /* ================= keys mode ================= */
-  .m-keys { grid-template-columns:repeat(4, 1fr); grid-auto-rows:minmax(52px, 1fr);
+  /* keys + typing, inside the Touchpad tab (opened with its Keys button) */
+  .kbd { grid-area:kbd; display:none; grid-template-columns:repeat(4, 1fr); grid-template-rows:repeat(3, 46px) auto; gap:8px;
     grid-template-areas:
-      "esc tab alttab desk"
-      ".   up  .      bksp"
-      "left down right enter"
-      "space space space enter"
-      "text text text text"; align-content:stretch; }
-  .m-keys [data-k="esc"] { grid-area:esc; } .m-keys [data-k="tab"] { grid-area:tab; }
-  .m-keys [data-k="alttab"] { grid-area:alttab; } .m-keys [data-k="showdesktop"] { grid-area:desk; }
-  .m-keys [data-k="up"] { grid-area:up; } .m-keys [data-k="down"] { grid-area:down; }
-  .m-keys [data-k="left"] { grid-area:left; } .m-keys [data-k="right"] { grid-area:right; }
-  .m-keys [data-k="backspace"] { grid-area:bksp; } .m-keys [data-k="enter"] { grid-area:enter; }
-  .m-keys [data-k="space"] { grid-area:space; }
+      "esc  tab  alttab desk"
+      "bksp up   space  enter"
+      "left down right  enter"
+      "text text text   text"; }
+  .m-pad.with-keys { grid-template-rows:1fr 56px auto; grid-template-areas:"pad strip" "btns btns" "kbd kbd"; }
+  .m-pad.with-keys .kbd { display:grid; }
+  .kbd .key { min-height:0; padding:4px; gap:2px; }
+  .kbd .key small { font-size:11.5px; }
+  .kbd .key .ic { width:20px; height:20px; }
+  .kbd [data-k="esc"] { grid-area:esc; } .kbd [data-k="tab"] { grid-area:tab; }
+  .kbd [data-k="alttab"] { grid-area:alttab; } .kbd [data-k="showdesktop"] { grid-area:desk; }
+  .kbd [data-k="up"] { grid-area:up; } .kbd [data-k="down"] { grid-area:down; }
+  .kbd [data-k="left"] { grid-area:left; } .kbd [data-k="right"] { grid-area:right; }
+  .kbd [data-k="backspace"] { grid-area:bksp; } .kbd [data-k="enter"] { grid-area:enter; }
+  .kbd [data-k="space"] { grid-area:space; }
   .typer { grid-area:text; align-self:end; }
+  .kbd .typer .msg { margin-top:2px; min-height:0; }
+  .kbd .typer .field input { height:42px; }
+  .kbd .typer .btn { height:42px; }
+  .pad-tools { position:absolute; top:8px; left:8px; z-index:2; display:flex; gap:6px; }
   .typer .field input { background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); -webkit-user-select:text; user-select:text; }
   .typer .msg { margin-top:6px; font-size:13px; }
 
@@ -293,7 +302,7 @@
   /* screen preview behind the touchpad */
   #pad .shot { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; opacity:.92; }
   #pad.previewing { background-image:none; background-color:#000; }
-  .prev-btn { position:absolute; top:8px; left:8px; z-index:2; display:flex; align-items:center; gap:6px; height:32px; padding:0 12px 0 10px;
+  .prev-btn { display:flex; align-items:center; gap:6px; height:32px; padding:0 12px 0 10px;
     border:0; border-radius:16px; background:var(--surface); color:var(--muted); box-shadow:inset 0 0 0 1px var(--line);
     font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
   .prev-btn .ic { width:16px; height:16px; }
@@ -394,9 +403,9 @@
     .conn { width:100%; justify-content:center; padding:0 8px; font-size:12px; }
     .conn #status { display:none; }
     .conn .dot { width:10px; height:10px; }
-    .modes { grid-template-columns:1fr; grid-template-rows:repeat(6, 1fr); flex:1; }
+    .modes { grid-template-columns:1fr; grid-template-rows:repeat(5, 1fr); flex:1; }
     .modes button { height:auto; min-height:40px; }
-    .modes .thumb { width:calc(100% - 8px); height:calc((100% - 8px) / 6); }
+    .modes .thumb { width:calc(100% - 8px); height:calc((100% - 8px) / 5); }
 
     .m-pad { grid-template-columns:1fr 50px 112px; grid-template-rows:1fr 1fr; grid-template-areas:"pad strip l" "pad strip r"; }
     .m-pad .btns { display:contents; }
@@ -416,12 +425,13 @@
 
     .apps-list { grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); }
 
-    .m-keys { grid-template-columns:repeat(7, 1fr);
-      grid-template-areas:
-        "esc tab alttab desk . bksp bksp"
-        ". up . space space enter enter"
-        "left down right space space enter enter"
-        "text text text text text text text"; }
+    /* keys open: they sit beside the pad, clicks move under it */
+    .m-pad.with-keys { grid-template-columns:1fr 46px minmax(300px, 1.05fr); grid-template-rows:1fr 48px;
+      grid-template-areas:"pad strip kbd" "btns btns kbd"; }
+    .m-pad.with-keys .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .m-pad.with-keys .btns #lbtn, .m-pad.with-keys .btns #rbtn { grid-area:auto; }
+    .m-pad.with-keys .kbd { grid-template-rows:repeat(3, 1fr) auto; gap:6px; }
+    .kbd .typer .msg { display:none; }
   }
 
   /* ================= laptops and tablets: sidebar + full-size stage ================= */
@@ -442,7 +452,7 @@
     .top .spacer { grid-area:fill; }
     #themeBtn { grid-area:theme; } #settingsBtn { grid-area:set; } #powerBtn { grid-area:pwr; }
     .iconbtn:hover { background:var(--raised); color:var(--ink); }
-    .modes { grid-area:modes; grid-template-columns:1fr; grid-template-rows:repeat(6, 46px); background:var(--raised); margin-top:6px; }
+    .modes { grid-area:modes; grid-template-columns:1fr; grid-template-rows:repeat(5, 46px); background:var(--raised); margin-top:6px; }
     .modes button { flex-direction:row; justify-content:flex-start; gap:12px; height:46px; padding:0 14px; font-size:14.5px; }
     .modes button:hover { color:var(--ink); }
     .modes .thumb { width:calc(100% - 8px); height:46px; }
@@ -468,14 +478,12 @@
     .apps-list { grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); align-items:start; gap:14px; }
     .win:hover, .tab:hover { background:var(--raised); }
 
-    .m-keys { max-width:980px; margin:0 auto; grid-template-columns:repeat(7, 1fr); grid-auto-rows:minmax(64px, 96px); gap:12px;
-      align-content:center;
-      grid-template-areas:
-        "esc tab alttab desk . bksp bksp"
-        ". up . space space enter enter"
-        "left down right space space enter enter"
-        "text text text text text text text"; }
-    .typer { margin-top:12px; }
+    /* keys open on a big screen: a key panel to the right of the pad */
+    .m-pad.with-keys { grid-template-columns:1fr 60px minmax(380px, 0.75fr); grid-template-rows:1fr 76px;
+      grid-template-areas:"pad strip kbd" "btns btns kbd"; }
+    .m-pad.with-keys .kbd { grid-template-rows:repeat(3, minmax(64px, 96px)) auto; gap:12px; align-content:center; }
+    .kbd .typer { margin-top:8px; }
+    .kbd .typer .field input, .kbd .typer .btn { height:48px; }
   }
   /* pairing QR beside the remote only when there is room for it (it is also in Settings) */
   @media (min-width: 1200px) and (min-height: 600px) {
@@ -634,7 +642,6 @@
       <button role="tab" data-mode="media"><svg class="ic"><use href="#i-media"/></svg>Media</button>
       <button role="tab" data-mode="apps"><svg class="ic"><use href="#i-apps"/></svg>Apps</button>
       <button role="tab" data-mode="share"><svg class="ic"><use href="#i-share"/></svg>Share</button>
-      <button role="tab" data-mode="keys"><svg class="ic"><use href="#i-keys"/></svg>Keys</button>
       <button role="tab" data-mode="game"><svg class="ic"><use href="#i-game"/></svg>Game</button>
     </nav>
   </div>
@@ -643,11 +650,35 @@
     <!-- Touchpad -->
     <section class="mode m-pad" data-mode="pad" hidden>
       <div id="pad"><img class="shot" id="padShot" alt="" hidden><div class="glow" id="glow"></div><div class="lat" id="lat" hidden></div>
-        <button class="prev-btn" id="prevBtn" aria-pressed="false" aria-label="Show the laptop screen"><svg class="ic"><use href="#i-eye"/></svg><span>Screen</span></button><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
+        <div class="pad-tools">
+          <button class="prev-btn" id="prevBtn" aria-pressed="false" aria-label="Show the laptop screen"><svg class="ic"><use href="#i-eye"/></svg><span>Screen</span></button>
+          <button class="prev-btn" id="keysBtn" aria-pressed="false" aria-label="Show keys and typing"><svg class="ic"><use href="#i-keys"/></svg><span>Keys</span></button>
+        </div><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
       <div id="strip" aria-label="Scroll strip"><svg class="ic"><use href="#i-up"/></svg><div class="grip"></div><svg class="ic"><use href="#i-down"/></svg></div>
       <div class="btns">
         <button class="key" id="lbtn">Left click</button>
         <button class="key" id="rbtn">Right click</button>
+      </div>
+      <!-- Keys and typing, shown under (or beside) the touchpad -->
+      <div class="kbd" id="kbd">
+        <button class="key" data-k="esc"><svg class="ic"><use href="#i-esc"/></svg><small>Esc</small></button>
+        <button class="key" data-k="tab"><svg class="ic"><use href="#i-tab"/></svg><small>Tab</small></button>
+        <button class="key" data-k="alttab"><svg class="ic"><use href="#i-windows"/></svg><small>Switch app</small></button>
+        <button class="key" data-k="showdesktop"><svg class="ic"><use href="#i-desktop"/></svg><small>Desktop</small></button>
+        <button class="key" data-k="backspace" data-repeat><svg class="ic"><use href="#i-bksp"/></svg><small>Delete</small></button>
+        <button class="key" data-k="up" data-repeat aria-label="Up"><svg class="ic"><use href="#i-up"/></svg></button>
+        <button class="key" data-k="space"><svg class="ic"><use href="#i-space"/></svg><small>Space</small></button>
+        <button class="key primary" data-k="enter"><svg class="ic"><use href="#i-enter"/></svg><small>Enter</small></button>
+        <button class="key" data-k="left" data-repeat aria-label="Left"><svg class="ic"><use href="#i-left"/></svg></button>
+        <button class="key" data-k="down" data-repeat aria-label="Down"><svg class="ic"><use href="#i-down"/></svg></button>
+        <button class="key" data-k="right" data-repeat aria-label="Right"><svg class="ic"><use href="#i-right"/></svg></button>
+        <div class="typer">
+          <form class="field" id="txtForm" autocomplete="off">
+            <input id="txt" placeholder="Type text for the laptop" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Text to type on the laptop">
+            <button class="btn" id="sendTxt" type="submit">Send</button>
+          </form>
+          <div id="txtNote" class="msg" role="status">Goes to whichever laptop window is in focus.</div>
+        </div>
       </div>
     </section>
 
@@ -723,26 +754,6 @@
       </div>
     </section>
 
-    <section class="mode m-keys" data-mode="keys" hidden>
-      <button class="key" data-k="esc"><svg class="ic"><use href="#i-esc"/></svg><small>Esc</small></button>
-      <button class="key" data-k="tab"><svg class="ic"><use href="#i-tab"/></svg><small>Tab</small></button>
-      <button class="key" data-k="alttab"><svg class="ic"><use href="#i-windows"/></svg><small>Switch app</small></button>
-      <button class="key" data-k="showdesktop"><svg class="ic"><use href="#i-desktop"/></svg><small>Desktop</small></button>
-      <button class="key" data-k="up" data-repeat aria-label="Up"><svg class="ic"><use href="#i-up"/></svg></button>
-      <button class="key" data-k="left" data-repeat aria-label="Left"><svg class="ic"><use href="#i-left"/></svg></button>
-      <button class="key" data-k="down" data-repeat aria-label="Down"><svg class="ic"><use href="#i-down"/></svg></button>
-      <button class="key" data-k="right" data-repeat aria-label="Right"><svg class="ic"><use href="#i-right"/></svg></button>
-      <button class="key" data-k="backspace" data-repeat><svg class="ic"><use href="#i-bksp"/></svg><small>Delete</small></button>
-      <button class="key primary" data-k="enter"><svg class="ic"><use href="#i-enter"/></svg><small>Enter</small></button>
-      <button class="key" data-k="space"><svg class="ic"><use href="#i-space"/></svg><small>Space</small></button>
-      <div class="typer">
-        <form class="field" id="txtForm" autocomplete="off">
-          <input id="txt" placeholder="Type text for the laptop" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Text to type on the laptop">
-          <button class="btn" id="sendTxt" type="submit">Send</button>
-        </form>
-        <div id="txtNote" class="msg" role="status">Goes to whichever laptop window is in focus.</div>
-      </div>
-    </section>
 
     <!-- Game: the phone becomes a PS4-style controller -->
     <section class="mode m-game" data-mode="game" hidden>
@@ -1325,8 +1336,16 @@ $('forget').addEventListener('click', () => {
 });
 
 // ================= modes =================
-const MODES = ['pad', 'media', 'apps', 'share', 'keys', 'game'];
+const MODES = ['pad', 'media', 'apps', 'share', 'game'];
+// Keys used to be its own tab; it now opens inside the Touchpad
+if (store.get('mode') === 'keys') { store.set('mode', 'pad'); store.set('padKeys', '1'); }
 let mode = MODES.includes(store.get('mode')) ? store.get('mode') : 'pad';
+function setPadKeys(on) {
+  document.querySelector('.m-pad').classList.toggle('with-keys', on);
+  $('keysBtn').setAttribute('aria-pressed', on);
+  store.set('padKeys', on ? '1' : '0');
+}
+setPadKeys(store.get('padKeys') === '1');
 function setMode(next, dir = 0) {
   mode = next; store.set('mode', mode);
   const i = MODES.indexOf(mode);
@@ -1690,8 +1709,9 @@ function requestShot() {
   shotGuard = setTimeout(() => { shotPending = false; requestShot(); }, 3000); // never get stuck waiting
 }
 // The button sits on the touchpad: keep its taps from becoming clicks on the laptop
-for (const ev of ['pointerdown', 'pointerup', 'pointermove']) $('prevBtn').addEventListener(ev, e => e.stopPropagation());
+for (const ev of ['pointerdown', 'pointerup', 'pointermove']) document.querySelector('.pad-tools').addEventListener(ev, e => e.stopPropagation());
 $('prevBtn').addEventListener('click', e => { e.stopPropagation(); setPreview(!previewOn); });
+$('keysBtn').addEventListener('click', e => { e.stopPropagation(); setPadKeys($('keysBtn').getAttribute('aria-pressed') !== 'true'); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && previewOn) requestShot(); });
 
 onBulk = data => {
