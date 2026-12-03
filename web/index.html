@@ -280,10 +280,6 @@
   .xfers li .bar i { display:block; height:100%; width:0; background:var(--accent); }
   .xfers li.done .bar i { background:var(--ok); } .xfers li.fail .bar i { background:var(--bad); }
   .xfers li button { border:0; background:none; color:var(--accent); font:inherit; font-size:13px; font-weight:600; padding:0; cursor:pointer; }
-  .sh-help summary { font-weight:600; font-size:15px; cursor:pointer; }
-  .sh-help ol { margin:0; padding-left:20px; color:var(--muted); font-size:14px; line-height:1.5; }
-  .sh-help p { margin:0; font-size:14px; color:var(--muted); }
-  .sh-help code { font-size:12px; word-break:break-all; background:var(--bg); padding:8px 10px; border-radius:8px; box-shadow:inset 0 0 0 1px var(--line); }
 
   /* screen preview behind the touchpad */
   #pad .shot { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; opacity:.92; }
@@ -709,19 +705,6 @@
         <p class="sh-hint">Saved to Downloads › Phone Remote on the laptop, sent straight over your Wi-Fi.</p>
         <ul class="xfers" id="xfers"></ul>
       </div>
-      <details class="sh-card sh-help">
-        <summary>Share from other iPhone apps</summary>
-        <p>iPhone doesn't let web apps join the Share menu, but a tiny Shortcut can. In the <b>Shortcuts</b> app, make a new shortcut:</p>
-        <ol>
-          <li>Tap <b>ⓘ</b> and turn on <b>Show in Share Sheet</b> (accepts URLs and Text).</li>
-          <li>Add <b>URL Encode</b> (input: Shortcut Input).</li>
-          <li>Add <b>Text</b> and type your link below, then insert the <b>URL Encoded Text</b> at the end.</li>
-          <li>Add <b>Open URLs</b>.</li>
-        </ol>
-        <div class="sh-row"><code id="shortcutUrl"></code></div>
-        <button class="btn quiet" id="shortcutCopy"><svg class="ic"><use href="#i-copy"/></svg>Copy my shortcut link</button>
-        <p class="sh-hint">This link includes your pairing key, so keep the shortcut to yourself.</p>
-      </details>
     </section>
 
     <section class="mode m-keys" data-mode="keys" hidden>
@@ -885,15 +868,6 @@ function parse(h) {
   const m = /^#?([0-9a-f]{24})\.([A-Za-z0-9_-]{43})$/.exec(h || '');
   return m ? { channel: m[1], key: m[2] } : null;
 }
-// A share from the iPhone Shortcut arrives as '#<pairing link>~send=<url-encoded text>'
-let pendingShare = null;
-{
-  const i = location.hash.indexOf('~send=');
-  if (i > 0) {
-    try { pendingShare = decodeURIComponent(location.hash.slice(i + 6).replace(/\+/g, ' ')); } catch (e) { pendingShare = location.hash.slice(i + 6); }
-    history.replaceState(null, '', location.pathname + location.hash.slice(0, i));
-  }
-}
 let pairing = parse(location.hash);
 if (pairing) store.set('pr-link', location.hash);
 else {
@@ -1015,13 +989,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sca
 
 // A new link pasted into an open tab only changes the hash: start over with it.
 window.addEventListener('hashchange', () => {
-  const i = location.hash.indexOf('~send=');
-  if (i > 0) { // a Shortcut share into a tab that's already open
-    try { pendingShare = decodeURIComponent(location.hash.slice(i + 6).replace(/\+/g, ' ')); } catch (e) { pendingShare = location.hash.slice(i + 6); }
-    history.replaceState(null, '', location.pathname + location.hash.slice(0, i));
-    if (typeof flushShare === 'function') flushShare();
-    return;
-  }
   const p = parse(location.hash);
   if (p && (!pairing || p.key !== pairing.key)) { store.set('pr-link', location.hash); location.reload(); }
 });
@@ -1118,7 +1085,6 @@ function render() {
   $('statusSub').textContent = sub;
   renderLat();
   if (!document.querySelector('.m-game').hidden) renderGp();
-  if (pendingShare != null && (isDirect() || agentOnline)) setTimeout(flushShare);
 }
 // Response-time readout on the touchpad: one-way time (half the round trip) and lost updates
 function renderLat() {
@@ -1535,19 +1501,6 @@ $('clipCopy').addEventListener('click', async () => {
     setLabel($('clipCopy'), 'Selected: tap Copy');
   }
   setTimeout(() => setLabel($('clipCopy'), 'Copy to phone'), 2000);
-});
-function flushShare() {
-  if (pendingShare == null || !(isDirect() || agentOnline)) return;
-  const text = pendingShare; pendingShare = null;
-  setMode('share');
-  $('shareText').value = text;
-  sendLink(text);
-}
-$('shortcutUrl').textContent = link + '~send=';
-$('shortcutCopy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(link + '~send='); setLabel($('shortcutCopy'), 'Copied'); }
-  catch (e) { setLabel($('shortcutCopy'), 'Long-press the link above to copy'); }
-  setTimeout(() => setLabel($('shortcutCopy'), 'Copy my shortcut link'), 2500);
 });
 
 onShare = m => {
