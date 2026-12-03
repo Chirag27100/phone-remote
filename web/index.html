@@ -897,6 +897,8 @@
         <input type="range" id="boost" min="0" max="5" step="0.5" value="2.5"></label>
       <label class="row"><span class="grow">Show response time<span class="sub">On the touchpad, while connected directly</span></span>
         <input type="checkbox" class="switch" id="showLat" checked></label>
+      <label class="row"><span class="grow">Game mouse<span class="sub">Moves like a real mouse, so the touchpad works in games and 3D apps</span></span>
+        <input type="checkbox" class="switch" id="rawMouse"></label>
       <label class="row"><span class="grow">Scroll speed</span>
         <input type="range" id="scrollSpeed" min="0.3" max="3" step="0.1" value="1"></label>
       <label class="row"><span class="grow">Natural scrolling<span class="sub">Content follows your fingers, like on a phone</span></span>
@@ -1116,7 +1118,7 @@ async function startDirect() {
   fast.onmessage = e => {
     if (fc !== fast) return;
     let m; try { m = JSON.parse(e.data); } catch (err) { return; }
-    if (m.t === 'fast') { fastReady = true; if (mode === 'game') gpQuery(); render(); } // agent understands the fast lane
+    if (m.t === 'fast') { fastReady = true; if (mode === 'game') gpQuery(); sendMouseMode(); render(); } // agent understands the fast lane
     else if (m.t === 'ms') { laneStats = m; renderLat(); }
     else if (m.t === 'gp') { gpReady = m.ok ? true : (m.err || 'error'); renderGp(); }
   };
@@ -1254,7 +1256,7 @@ function connectRelay() {
     agentOnline = !!m.online;
     if (m.online && !m.pong) lastPong = lastPong || Date.now();
     fromLaptop(m);
-    if (agentOnline && !wasOnline) startDirect(); // laptop is there: try the fast path
+    if (agentOnline && !wasOnline) { startDirect(); sendMouseMode(); } // laptop is there: try the fast path
   });
 }
 const pings = {};
@@ -1296,6 +1298,11 @@ natural.checked = store.get('natural') !== '0';
 natural.addEventListener('change', () => store.set('natural', natural.checked ? '1' : '0'));
 showLat.checked = store.get('showLat') !== '0';
 showLat.addEventListener('change', () => { store.set('showLat', showLat.checked ? '1' : '0'); renderLat(); });
+// Game mouse: the laptop sends relative movement (what games read) instead of placing the cursor
+const rawMouse = $('rawMouse');
+rawMouse.checked = store.get('rawMouse') === '1';
+function sendMouseMode() { if (isDirect() || (relayUp && agentOnline)) send({ t: 'mmode', raw: rawMouse.checked }); }
+rawMouse.addEventListener('change', () => { store.set('rawMouse', rawMouse.checked ? '1' : '0'); sendMouseMode(); });
 
 const sheet = $('sheet');
 const openSheet = () => { render(); if (sheet.showModal) sheet.showModal(); else sheet.setAttribute('open', ''); };
@@ -1991,6 +1998,9 @@ const synced = o => (isFast() && lane.n ? Object.assign(o, { mv: [lane.k, lane.n
 // Direct link: send every animation frame. Relay: ~30/s.
 function schedule() {
   keepAwake();
+  // Direct link: send on every touch event (60 or 120 a second, whatever the screen
+  // runs at) instead of waiting for the next frame, which could add up to a frame of delay.
+  if (isFast()) { flush(); return; }
   if (timer) return;
   timer = isDirect() ? requestAnimationFrame(flush) : setTimeout(flush, 33);
 }

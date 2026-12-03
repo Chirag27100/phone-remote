@@ -168,6 +168,10 @@ def foreground_window_title() -> str:
 
 def handle(msg: dict):
     t = msg.get("t")
+    if t == "mmode":  # game mouse on/off (Settings): relative movement games can read
+        mover.flush()
+        mover.raw = bool(msg.get("raw"))
+        return
     if t == "m":  # relative move (relay, or a page without the fast lane)
         mover.move(int(msg.get("x", 0)), int(msg.get("y", 0)))
         return

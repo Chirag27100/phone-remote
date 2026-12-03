@@ -55,14 +55,29 @@ user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 user32.SendInput.restype = wintypes.UINT
 
 INPUT_MOUSE = 0
+MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_WHEEL = 0x0800
 MOUSEEVENTF_HWHEEL = 0x1000
 WHEEL_DELTA = 120
+
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.GetCurrentThread.restype = wintypes.HANDLE
+kernel32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+THREAD_PRIORITY_HIGHEST = 2
+winmm = ctypes.WinDLL("winmm")
 
 
 def _wheel(amount: int, flag: int):
     inp = INPUT(type=INPUT_MOUSE)
     inp.u.mi = MOUSEINPUT(0, 0, amount & 0xFFFFFFFF, flag, 0, 0)
+    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+
+def _relative(dx: int, dy: int):
+    """Move like a physical mouse does (relative counts). Games that read raw
+    mouse input see this; they ignore cursor jumps made with SetCursorPos."""
+    inp = INPUT(type=INPUT_MOUSE)
+    inp.u.mi = MOUSEINPUT(dx, dy, 0, MOUSEEVENTF_MOVE, 0, 0)
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 
@@ -78,6 +93,11 @@ class Mover:
         self.last_set = None             # where we last put the cursor
         self.last_step = time.perf_counter()
         self.wheel_v = self.wheel_h = 0.0  # fractional wheel amounts not sent yet
+        # Game mouse: send relative movement (like a real mouse) instead of placing
+        # the cursor. Needed by games and 3D apps that read raw mouse input.
+        self.raw = False
+        self.raw_rest = [0.0, 0.0]       # sub-pixel remainder of relative moves
+        self.fine_timer = False          # 1 ms Windows timer requested while gliding
         threading.Thread(target=self._run, name="pointer", daemon=True).start()
 
     # -- called from any thread
@@ -115,6 +135,14 @@ class Mover:
         mx, my = self.px * frac, self.py * frac
         self.px -= mx
         self.py -= my
+        if self.raw:
+            rx, ry = self.raw_rest[0] + mx, self.raw_rest[1] + my
+            ix, iy = int(rx), int(ry)  # whole counts now, keep the fractions for later
+            self.raw_rest = [rx - ix, ry - iy]
+            if ix or iy:
+                _relative(ix, iy)
+            self.pos = None  # cursor-placing mode re-reads the real cursor next time
+            return
         cur = POINT()
         user32.GetCursorPos(ctypes.byref(cur))
         here = (cur.x, cur.y)
@@ -130,8 +158,20 @@ class Mover:
         self.last_set = target
 
     def _run(self):
+        # The cursor thread runs ahead of normal programs, so a busy laptop (a game,
+        # a build) doesn't delay the glide.
+        try:
+            kernel32.SetThreadPriority(kernel32.GetCurrentThread(), THREAD_PRIORITY_HIGHEST)
+        except Exception:
+            pass
         while True:
+            if not self.wake.is_set() and self.fine_timer:
+                winmm.timeEndPeriod(1)  # idle: give back the precise timer (saves battery)
+                self.fine_timer = False
             self.wake.wait()
+            if not self.fine_timer:
+                winmm.timeBeginPeriod(1)  # 1 ms Windows timer while the cursor is moving
+                self.fine_timer = True
             with self.lock:
                 if abs(self.px) < 0.01 and abs(self.py) < 0.01:
                     self.px = self.py = 0.0
