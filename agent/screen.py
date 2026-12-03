@@ -3,10 +3,15 @@ Screen preview for the remote: a small JPEG of the monitor the cursor is on,
 with a ring drawn where the cursor is. Only made when the phone asks for a
 frame (it asks again after each one arrives), so nothing runs while nobody
 is looking. Blocking: call from a worker thread.
+
+Each phone gets a Framer, which remembers the last frame it sent: when the
+screen (and cursor) haven't changed, it skips the JPEG work and sending
+entirely, so a still screen costs almost nothing.
 """
 
 import ctypes
 import io
+import zlib
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32")
@@ -35,27 +40,47 @@ user32.MonitorFromPoint.restype = wintypes.HMONITOR
 user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
 
 
+class Framer:
+    def __init__(self):
+        self.last_sig = None
+
+    def frame(self, width: int = 720):
+        """JPEG bytes, or None when nothing changed since the last frame."""
+        from PIL import Image, ImageDraw, ImageGrab
+        _dpi_aware()
+        pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+        user32.GetMonitorInfoW(user32.MonitorFromPoint(pt, 2), ctypes.byref(mi))  # nearest monitor
+        r = mi.rcMonitor
+        img = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom), all_screens=True)
+        target = max(160, min(int(width), 1280))
+        # Fast shrink: a whole-number box reduce first (cheap), then a small bilinear step
+        k = img.width // target
+        if k >= 2:
+            img = img.reduce(k)
+        scale = (target / img.width) if img.width > target else 1.0
+        if scale < 1:
+            img = img.resize((round(img.width * scale), round(img.height * scale)), Image.BILINEAR)
+        full = (r.right - r.left) / img.width  # screen pixels per preview pixel
+        cx, cy = (pt.x - r.left) / full, (pt.y - r.top) / full
+        # Skip unchanged frames: a cheap fingerprint of a tiny copy, plus where the cursor is
+        sig = (zlib.crc32(img.resize((64, 36), Image.NEAREST).tobytes()), round(cx), round(cy), img.size)
+        if sig == self.last_sig:
+            return None
+        self.last_sig = sig
+        d = ImageDraw.Draw(img)  # cursor ring, so you can see the pointer on a small screen
+        for rad, col, w in ((11, (0, 0, 0), 5), (11, (255, 255, 255), 3), (3, (47, 107, 255), 3)):
+            d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=col, width=w)
+        img = img.convert("RGB")
+        for q in (60, 45, 32, 22):
+            out = io.BytesIO()
+            img.save(out, "JPEG", quality=q)
+            if out.tell() <= MAX_BYTES:
+                break
+        return out.getvalue()
+
+
 def frame(width: int = 720) -> bytes:
-    from PIL import ImageDraw, ImageGrab
-    _dpi_aware()
-    pt = wintypes.POINT()
-    user32.GetCursorPos(ctypes.byref(pt))
-    mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
-    user32.GetMonitorInfoW(user32.MonitorFromPoint(pt, 2), ctypes.byref(mi))  # nearest monitor
-    r = mi.rcMonitor
-    img = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom), all_screens=True)
-    scale = min(1.0, max(160, min(int(width), 1280)) / img.width)
-    if scale < 1:
-        img = img.resize((round(img.width * scale), round(img.height * scale)))
-    # Cursor ring, so you can see where the pointer is on a small screen
-    cx, cy = (pt.x - r.left) * scale, (pt.y - r.top) * scale
-    d = ImageDraw.Draw(img)
-    for rad, col, w in ((11, (0, 0, 0), 5), (11, (255, 255, 255), 3), (3, (47, 107, 255), 3)):
-        d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=col, width=w)
-    img = img.convert("RGB")
-    for q in (60, 45, 32, 22):
-        out = io.BytesIO()
-        img.save(out, "JPEG", quality=q)
-        if out.tell() <= MAX_BYTES:
-            break
-    return out.getvalue()
+    """One frame, always (no change detection)."""
+    return Framer().frame(width)

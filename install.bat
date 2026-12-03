@@ -15,7 +15,8 @@ if not exist "%DEST%" mkdir "%DEST%"
 
 echo Setting up Phone Remote (first time takes a minute)...
 if not exist "%DEST%\venv\Scripts\pythonw.exe" py -3 -m venv "%DEST%\venv"
-"%DEST%\venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check -r agent\requirements.txt
+rem --no-cache-dir: don't keep copies of downloaded packages around (they only waste disk)
+"%DEST%\venv\Scripts\python.exe" -m pip install -q --disable-pip-version-check --no-cache-dir -r agent\requirements.txt
 if errorlevel 1 (
   echo Could not install the required packages. Check your internet connection and try again.
   pause

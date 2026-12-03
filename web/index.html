@@ -1726,7 +1726,7 @@ function requestShot() {
   if (!previewOn || shotPending || document.hidden || !bulkOpen()) return;
   shotPending = true;
   const w = Math.round(Math.min(1280, Math.max(320, $('pad').clientWidth * (devicePixelRatio || 1))));
-  bc.send(JSON.stringify({ t: 'shot', w }));
+  bc.send(JSON.stringify({ t: 'shot', w, fresh: !shotUrl })); // fresh: nothing shown yet, so send a frame even if unchanged
   clearTimeout(shotGuard);
   shotGuard = setTimeout(() => { shotPending = false; requestShot(); }, 3000); // never get stuck waiting
 }
@@ -1755,6 +1755,9 @@ onBulk = data => {
   if (m.t === 'fd' && xferWait && m.id === xferWait.id) xferWait.res(m);
   else if (m.t === 'ferr' && xferWait && m.id === xferWait.id) xferWait.rej(new Error(m.err));
   else if (m.t === 'shotError') { shotPending = false; clearTimeout(shotTimer); shotTimer = setTimeout(requestShot, 1000); }
+  else if (m.t === 'same') { // screen unchanged: keep the picture, ask again shortly
+    shotPending = false; clearTimeout(shotGuard); clearTimeout(shotTimer); shotTimer = setTimeout(requestShot, 250);
+  }
 };
 
 // ================= game controller (laptop sees a PS4 DualShock) =================

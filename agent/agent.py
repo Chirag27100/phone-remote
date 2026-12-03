@@ -28,9 +28,6 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
-import aioice
-import aiortc.rtcicetransport
-from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pynput.keyboard import Controller as KeyboardController
@@ -89,17 +86,32 @@ COMBOS = {
 log = logging.getLogger("phone-remote")
 
 
-class _IPv4OnlyConnection(aioice.Connection):
-    """On Windows, sending on aioice's IPv6 sockets fails (WinError 10022), which
-    leaves the direct link stuck in the DTLS handshake. Phone and laptop on the
-    same Wi-Fi always reach each other over IPv4, so use only that."""
-
-    def __init__(self, *args, **kwargs):
-        kwargs["use_ipv6"] = False
-        super().__init__(*args, **kwargs)
+_rtc = None
 
 
-aiortc.rtcicetransport.Connection = _IPv4OnlyConnection
+def rtc():
+    """The WebRTC library (aiortc), loaded the first time a phone asks for a direct
+    link. It is the agent's biggest library (~40 MB of memory with its media
+    toolkit), and most of the day no phone is connected, so it isn't loaded at start."""
+    global _rtc
+    if _rtc is None:
+        import aioice
+        import aiortc
+        import aiortc.rtcicetransport
+
+        class _IPv4OnlyConnection(aioice.Connection):
+            """On Windows, sending on aioice's IPv6 sockets fails (WinError 10022), which
+            leaves the direct link stuck in the DTLS handshake. Phone and laptop on the
+            same Wi-Fi always reach each other over IPv4, so use only that."""
+
+            def __init__(self, *args, **kwargs):
+                kwargs["use_ipv6"] = False
+                super().__init__(*args, **kwargs)
+
+        aiortc.rtcicetransport.Connection = _IPv4OnlyConnection
+        _rtc = aiortc
+        log.info("Direct-link library loaded")
+    return _rtc
 
 
 def b64u(data: bytes) -> str:
@@ -189,6 +201,8 @@ def handle(msg: dict):
 
 # ---- relay ------------------------------------------------------------------
 class Agent:
+    TAB_REFRESH = 15  # seconds before a browser's tab list is re-read even if its title is the same
+
     def __init__(self, cfg: dict):
         self.channel = cfg["channel"]
         self.aad = self.channel.encode()
@@ -204,6 +218,7 @@ class Agent:
         # Open-apps work blocks (UI Automation is COM), so it gets its own thread
         self.apps_pool = ThreadPoolExecutor(1, thread_name_prefix="apps", initializer=self._apps_init)
         self.exe_paths = {}  # exe name -> full path, for icons
+        self.tab_cache = {}  # browser window -> (title, when read, tabs)
         self.lanes = {}  # fast-lane id -> pointer.Lane
         self.gamepad = Gamepad(log)
         # Screenshots switch their thread to real-pixel (DPI-aware) mode, so they get their own
@@ -346,14 +361,29 @@ class Agent:
         t = msg["t"]
         if t == "wins":
             wins = winapps.list_windows()
+            now = time.monotonic()
+            live = set()
             for w in wins:
                 self.exe_paths[w["exe"]] = w.pop("path")
                 if w["browser"] and self._uia is not None:
+                    live.add(w["id"])
+                    # Reading tabs is the slow part (~150 ms a browser). A browser's
+                    # title changes when you switch or open tabs, so re-read only then,
+                    # or after TAB_REFRESH seconds (catches tabs closed in the background).
+                    cached = self.tab_cache.get(w["id"])
+                    if cached and cached[0] == w["title"] and now - cached[1] < self.TAB_REFRESH:
+                        w["tabs"] = cached[2]
+                        continue
                     try:
                         w["tabs"] = winapps.browser_tabs(w["id"])
+                        self.tab_cache[w["id"]] = (w["title"], now, w["tabs"])
                     except Exception:
                         log.exception("Could not read tabs")
+            for gone in set(self.tab_cache) - live:  # forget closed windows
+                del self.tab_cache[gone]
             return {"wins": wins}
+        if t in ("tab", "closetab"):  # this browser's tabs are about to change
+            self.tab_cache.pop(int(msg.get("win", 0)), None)
         if t == "focus":
             return {"focused": msg.get("id"), "ok": winapps.focus(int(msg["id"]))}
         if t == "tab":
@@ -437,6 +467,7 @@ class Agent:
     #    screen preview frames to it), so they never hold up clicks and keys
     def bulk_lane(self, channel):
         rx = share.Receiver(log)
+        framer = screen.Framer()  # remembers the last preview frame, to skip unchanged ones
 
         def send(obj):
             if channel.readyState == "open":
@@ -444,7 +475,8 @@ class Agent:
 
         async def shot(width):
             try:
-                send(await self.loop.run_in_executor(self.screen_pool, screen.frame, width))
+                jpeg = await self.loop.run_in_executor(self.screen_pool, framer.frame, width)
+                send(jpeg if jpeg else {"t": "same"})  # nothing changed: no image to send
             except Exception:
                 log.exception("Screen preview frame failed")
                 send({"t": "shotError"})
@@ -472,6 +504,8 @@ class Agent:
                 elif t == "fx":
                     rx.abort()
                 elif t == "shot":
+                    if m.get("fresh"):
+                        framer.last_sig = None  # the phone shows nothing yet: always send one
                     asyncio.ensure_future(shot(int(m.get("w", 720))))
             except Exception as e:
                 log.exception("File receive failed")
@@ -560,7 +594,8 @@ class Agent:
                           next(iter(self.peers)))
             await self.peers.pop(victim).close()
 
-        pc = RTCPeerConnection(RTCConfiguration([RTCIceServer(urls=STUN_URL)]))
+        R = await self.loop.run_in_executor(None, rtc)  # first time: loads the library off the event loop
+        pc = R.RTCPeerConnection(R.RTCConfiguration([R.RTCIceServer(urls=STUN_URL)]))
         self.peers[sid] = pc
 
         @pc.on("datachannel")
@@ -609,7 +644,7 @@ class Agent:
                 await pc.close()
 
         try:
-            await pc.setRemoteDescription(RTCSessionDescription(sdp=msg["sdp"], type="offer"))
+            await pc.setRemoteDescription(R.RTCSessionDescription(sdp=msg["sdp"], type="offer"))
             await pc.setLocalDescription(await pc.createAnswer())  # waits for ICE gathering
         except Exception:
             log.exception("Could not set up direct link")
