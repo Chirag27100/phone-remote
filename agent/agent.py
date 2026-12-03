@@ -224,6 +224,8 @@ class Agent:
         self.exe_paths = {}  # exe name -> full path, for icons
         self.tab_cache = {}  # browser window -> (title, when read, tabs)
         self.lanes = {}  # fast-lane id -> pointer.Lane
+        self.power_timer = None  # pending sleep-timer call (asyncio TimerHandle)
+        self.timer_info = None   # {"a": action, "at": laptop time in ms} while one is set
         # Push updates: phones subscribe to "apps" / "np" while that tab is open,
         # and get a message only when something changed.
         self.subs = {"apps": {}, "np": {}}  # topic -> {phone key: (reply, expires at)}
@@ -340,6 +342,9 @@ class Agent:
         if t == "power":
             self.power_command(str(msg.get("a", "")), reply, via)
             return
+        if t == "timer":
+            self.timer_command(msg, reply, via)
+            return
         if t in APPS_COMMANDS:
             if t in ("focus", "tab", "closewin", "closetab"):
                 log.info("Command %s via %s", t, via)
@@ -445,6 +450,41 @@ class Agent:
                 log.exception("Power %s failed", action)
                 reply({"power": action, "ok": False, "err": "Something went wrong on the laptop."})
         self.loop.call_later(1.0, go)
+
+    # -- sleep timer: a power action after some minutes. It runs here on the laptop,
+    #    so the phone can be closed. {t:'timer'} asks, {a, min} sets, {cancel} cancels.
+    TIMER_ACTIONS = ("sleep", "hibernate", "shutdown")
+
+    def timer_command(self, msg: dict, reply, via: str):
+        if msg.get("cancel"):
+            if self.power_timer is not None:
+                self.power_timer.cancel()
+                log.info("Sleep timer cancelled (via %s)", via)
+            self.power_timer = self.timer_info = None
+        elif msg.get("a"):
+            action, minutes = str(msg["a"]), float(msg.get("min", 0))
+            err = power.check(action) if action in self.TIMER_ACTIONS else "Unknown action."
+            if not err and not 1 <= minutes <= 600:
+                err = "Pick between 1 minute and 10 hours."
+            if err:
+                reply({"timer": self.timer_info, "err": err})
+                return
+            if self.power_timer is not None:
+                self.power_timer.cancel()
+            self.timer_info = {"a": action, "at": int((time.time() + minutes * 60) * 1000)}
+            self.power_timer = self.loop.call_later(minutes * 60, self._timer_fire, action)
+            log.info("Sleep timer: %s in %g min (via %s)", action, minutes, via)
+        reply({"timer": self.timer_info})
+
+    def _timer_fire(self, action: str):
+        self.power_timer = self.timer_info = None
+        log.info("Sleep timer: %s now", action)
+        try:
+            err = power.run(action)
+            if err:
+                log.warning("Sleep timer %s failed: %s", action, err)
+        except Exception:
+            log.exception("Sleep timer %s failed", action)
 
     # -- sharing and media (Share tab, Media tab)
     async def share_command(self, msg: dict, reply, via: str):

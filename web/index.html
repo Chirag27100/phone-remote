@@ -311,6 +311,16 @@
   .pw.armed { background:var(--bad); color:#fff; box-shadow:none; }
   .pw.armed .ic { color:#fff; }
   .pw:disabled { opacity:.5; }
+  .timer-box { display:grid; gap:10px; padding:14px; border-radius:var(--r-md); background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); }
+  .timer-box h3 { margin:0; font-size:15px; }
+  .timer-set { display:grid; gap:10px; }
+  .timer-mins { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
+  .timer-mins .btn { height:44px; padding:0 6px; font-size:14px; }
+  .timer-on { display:flex; align-items:center; gap:12px; }
+  .timer-on > div { flex:1; }
+  .timer-on b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
+  .timer-on small { color:var(--muted); font-size:13px; }
+  .timer-on .btn { height:44px; }
   .xfers { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
   .xfers li { display:grid; grid-template-columns:1fr auto; gap:4px 10px; align-items:center; font-size:14px; }
   .xfers li span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -863,6 +873,27 @@
       <button class="pw danger" data-pw="shutdown" data-verb="Shutting down"><svg class="ic"><use href="#i-power"/></svg><span>Shut down</span></button>
     </div>
     <div class="msg" id="powerNote" role="status">Tap twice to confirm. Apps with unsaved work still ask before closing.</div>
+    <div class="timer-box">
+      <h3>Timer</h3>
+      <div class="timer-set" id="timerSet">
+        <div class="seg" id="timerAct" role="radiogroup" aria-label="What the timer does">
+          <button role="radio" data-ta="sleep" aria-checked="true">Sleep</button>
+          <button role="radio" data-ta="hibernate">Hibernate</button>
+          <button role="radio" data-ta="shutdown">Shut down</button>
+        </div>
+        <div class="timer-mins">
+          <button class="btn quiet" data-min="15">15 min</button>
+          <button class="btn quiet" data-min="30">30 min</button>
+          <button class="btn quiet" data-min="60">1 hour</button>
+          <button class="btn quiet" data-min="120">2 hours</button>
+        </div>
+      </div>
+      <div class="timer-on" id="timerOn" hidden>
+        <div><b id="timerLeft"></b><small id="timerAt"></small></div>
+        <button class="btn quiet" id="timerCancel">Cancel</button>
+      </div>
+      <p class="sh-hint">Runs on the laptop, so you can close this app.</p>
+    </div>
     <p class="sh-hint">After Sleep, Hibernate or Shut down, the remote can't wake the laptop. Press its power button.</p>
   </div>
 </dialog>
@@ -1229,6 +1260,7 @@ function fromLaptop(m) {
   if (m.np !== undefined || m.vol !== undefined || m.artid !== undefined || m.opened !== undefined || m.clipped !== undefined
       || m.clip !== undefined || m.revealed !== undefined || m.shareError) onShare(m);
   if (m.power !== undefined) onPower(m);
+  if (m.timer !== undefined) onTimer(m);
   if (m.sub) subAck[m.sub] = m.on ? Date.now() : 0; // the laptop will push this tab's changes
   if (m.pong && pings[m.pong]) {
     rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
@@ -1331,6 +1363,7 @@ $$('.pw').forEach(b => { b.dataset.label = b.lastChild.textContent; });
 $('powerBtn').addEventListener('click', () => {
   pwDisarm(); powerNote('Tap twice to confirm. Apps with unsaved work still ask before closing.');
   if (powerSheet.showModal) powerSheet.showModal(); else powerSheet.setAttribute('open', '');
+  if (isDirect() || (relayUp && agentOnline)) send({ t: 'timer' }); // is a timer set?
 });
 $('powerClose').addEventListener('click', () => powerSheet.close());
 powerSheet.addEventListener('click', e => { if (e.target === powerSheet) powerSheet.close(); });
@@ -1350,6 +1383,39 @@ $$('.pw').forEach(b => b.addEventListener('click', () => {
   send({ t: 'power', a });
   powerNote(`${b.dataset.verb}…`);
 }));
+// ---- sleep timer (kept on the laptop; this only shows and changes it) ----
+let timerAt = 0, timerAction = '', timerTick = null;
+const TIMER_NAMES = { sleep: 'Sleep', hibernate: 'Hibernate', shutdown: 'Shut down' };
+$$('#timerAct button').forEach(b => b.addEventListener('click', () => {
+  $$('#timerAct button').forEach(x => x.setAttribute('aria-checked', x === b));
+}));
+$$('.timer-mins [data-min]').forEach(b => b.addEventListener('click', () => {
+  if (!(isDirect() || (relayUp && agentOnline))) { powerNote('Not connected to the laptop right now.', 'bad'); return; }
+  const a = document.querySelector('#timerAct [aria-checked="true"]').dataset.ta;
+  send({ t: 'timer', a, min: +b.dataset.min });
+}));
+$('timerCancel').addEventListener('click', () => send({ t: 'timer', cancel: true }));
+function renderTimer() {
+  const on = timerAt > 0;
+  $('timerSet').hidden = on; $('timerOn').hidden = !on;
+  clearInterval(timerTick); timerTick = null;
+  if (!on) return;
+  const tick = () => {
+    const left = Math.max(0, timerAt - (Date.now() + clockOffset)); // the laptop's clock
+    const s = Math.round(left / 1000), h = Math.floor(s / 3600), mm = Math.floor(s % 3600 / 60), ss = s % 60;
+    $('timerLeft').textContent = `${TIMER_NAMES[timerAction] || 'Power off'} in ${h ? h + ':' + String(mm).padStart(2, '0') : mm}:${String(ss).padStart(2, '0')}`;
+    if (left <= 0) { clearInterval(timerTick); timerTick = null; }
+  };
+  const at = new Date(timerAt - clockOffset);
+  $('timerAt').textContent = `at ${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  tick(); timerTick = setInterval(tick, 1000);
+}
+function onTimer(m) {
+  timerAt = m.timer ? m.timer.at : 0; timerAction = m.timer ? m.timer.a : '';
+  if (m.err) powerNote(m.err, 'bad');
+  renderTimer();
+}
+
 function onPower(m) {
   const b = document.querySelector(`.pw[data-pw="${m.power}"]`);
   if (!m.ok) { powerNote(m.err || "The laptop couldn't do that.", 'bad'); return; }
