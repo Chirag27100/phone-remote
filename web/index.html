@@ -115,8 +115,16 @@
 
   /* ================= app shell ================= */
   #app { height:100%; display:grid; grid-template-rows:auto 1fr auto; grid-template-areas:"top" "stage" "modes";
-    padding:calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 12px);
-    gap:10px; user-select:none; -webkit-user-select:none; }
+    /* the tab bar sits just above the iPhone home indicator, like iOS's own tab bars */
+    padding:calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-right) + 12px)
+      max(8px, calc(env(safe-area-inset-bottom) - 12px)) calc(env(safe-area-inset-left) + 12px);
+    gap:10px; user-select:none; -webkit-user-select:none; box-sizing:border-box; }
+  /* Phones: pin the app to the real screen edges. iOS Home Screen apps report a
+     page height ("100%") shorter than the screen, which left an empty band under
+     the tab bar. (Laptop-size screens use their own layout below.) */
+  @media (max-width: 899px), (max-height: 599px) {
+    #app { position:fixed; inset:0; height:auto; }
+  }
   .rail { display:contents; }
   .top { grid-area:top; display:flex; align-items:center; gap:8px; min-height:40px; }
   .conn { display:flex; align-items:center; gap:8px; height:36px; padding:0 14px 0 12px; border:0; border-radius:18px;
@@ -396,7 +404,7 @@
   /* ================= landscape phone: rail on the left, modes rearrange ================= */
   @media (orientation: landscape) and (max-height: 560px) {
     #app { grid-template-columns:auto 1fr; grid-template-rows:1fr; grid-template-areas:"rail stage"; gap:12px;
-      padding-top:calc(env(safe-area-inset-top) + 8px); padding-bottom:calc(env(safe-area-inset-bottom) + 8px); }
+      padding-top:calc(env(safe-area-inset-top) + 8px); padding-bottom:max(8px, calc(env(safe-area-inset-bottom) - 12px)); }
     .rail { grid-area:rail; display:flex; flex-direction:column; gap:8px; width:84px; min-height:0; }
     .top { flex-direction:row; flex-wrap:wrap; justify-content:center; gap:4px 2px; min-height:0; }
     .top .spacer { display:none; }
