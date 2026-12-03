@@ -44,15 +44,24 @@ class Framer:
     def __init__(self):
         self.last_sig = None
 
-    def frame(self, width: int = 720):
-        """JPEG bytes, or None when nothing changed since the last frame."""
+    def frame(self, width: int = 720, zoom: float = 1.0):
+        """JPEG bytes, or None when nothing changed since the last frame.
+        zoom > 1 shows a close-up around the cursor, taken at full resolution
+        (so text gets sharper, not just bigger)."""
         from PIL import Image, ImageDraw, ImageGrab
         _dpi_aware()
         pt = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
         mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
         user32.GetMonitorInfoW(user32.MonitorFromPoint(pt, 2), ctypes.byref(mi))  # nearest monitor
-        r = mi.rcMonitor
+        m = mi.rcMonitor
+        zoom = max(1.0, min(float(zoom), 4.0))
+        mw, mh = m.right - m.left, m.bottom - m.top
+        w, h = round(mw / zoom), round(mh / zoom)
+        # The close-up follows the cursor but stays inside the monitor
+        left = min(max(pt.x - w // 2, m.left), m.right - w)
+        top = min(max(pt.y - h // 2, m.top), m.bottom - h)
+        r = wintypes.RECT(left, top, left + w, top + h)
         img = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom), all_screens=True)
         target = max(160, min(int(width), 1280))
         # Fast shrink: a whole-number box reduce first (cheap), then a small bilinear step
@@ -65,7 +74,7 @@ class Framer:
         full = (r.right - r.left) / img.width  # screen pixels per preview pixel
         cx, cy = (pt.x - r.left) / full, (pt.y - r.top) / full
         # Skip unchanged frames: a cheap fingerprint of a tiny copy, plus where the cursor is
-        sig = (zlib.crc32(img.resize((64, 36), Image.NEAREST).tobytes()), round(cx), round(cy), img.size)
+        sig = (zlib.crc32(img.resize((64, 36), Image.NEAREST).tobytes()), round(cx), round(cy), img.size, left, top)
         if sig == self.last_sig:
             return None
         self.last_sig = sig
@@ -81,6 +90,6 @@ class Framer:
         return out.getvalue()
 
 
-def frame(width: int = 720) -> bytes:
+def frame(width: int = 720, zoom: float = 1.0) -> bytes:
     """One frame, always (no change detection)."""
-    return Framer().frame(width)
+    return Framer().frame(width, zoom)

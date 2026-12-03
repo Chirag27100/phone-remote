@@ -168,7 +168,7 @@
     transition:transform .22s cubic-bezier(.3,.7,.2,1); }
 
   /* ================= touchpad mode ================= */
-  .m-pad { grid-template-columns:1fr 46px; grid-template-rows:1fr 64px; grid-template-areas:"pad strip" "btns btns"; }
+  .m-pad { grid-template-columns:1fr 46px; grid-template-rows:auto 1fr 64px; grid-template-areas:"type type" "pad strip" "btns btns"; }
   #pad { grid-area:pad; position:relative; overflow:hidden; border-radius:var(--r-lg); touch-action:none; cursor:crosshair;
     background-color:var(--pad); box-shadow:inset 0 0 0 1px var(--line);
     background-image:radial-gradient(circle, var(--pad-dot) 1px, transparent 1.4px); background-size:14px 14px; background-position:center; }
@@ -248,13 +248,12 @@
 
   /* ================= keys mode ================= */
   /* keys + typing, inside the Touchpad tab (opened with its Keys button) */
-  .kbd { grid-area:kbd; display:none; grid-template-columns:repeat(4, 1fr); grid-template-rows:repeat(3, 46px) auto; gap:8px;
+  .kbd { grid-area:kbd; display:none; grid-template-columns:repeat(4, 1fr); grid-template-rows:repeat(3, 46px); gap:8px;
     grid-template-areas:
       "esc  tab  alttab desk"
       "bksp up   space  enter"
-      "left down right  enter"
-      "text text text   text"; }
-  .m-pad.with-keys { grid-template-rows:1fr 56px auto; grid-template-areas:"pad strip" "btns btns" "kbd kbd"; }
+      "left down right  enter"; }
+  .m-pad.with-keys { grid-template-rows:auto 1fr 56px auto; grid-template-areas:"type type" "pad strip" "btns btns" "kbd kbd"; }
   .m-pad.with-keys .kbd { display:grid; }
   .kbd .key { min-height:0; padding:4px; gap:2px; }
   .kbd .key small { font-size:11.5px; }
@@ -265,13 +264,12 @@
   .kbd [data-k="left"] { grid-area:left; } .kbd [data-k="right"] { grid-area:right; }
   .kbd [data-k="backspace"] { grid-area:bksp; } .kbd [data-k="enter"] { grid-area:enter; }
   .kbd [data-k="space"] { grid-area:space; }
-  .typer { grid-area:text; align-self:end; }
-  .kbd .typer .msg { margin-top:2px; min-height:0; }
-  .kbd .typer .field input { height:42px; }
-  .kbd .typer .btn { height:42px; }
+  .typer { grid-area:type; }
+  .typer .field input, .typer .btn { height:42px; }
+  .typer .msg:empty { display:none; }
   .pad-tools { position:absolute; top:8px; left:8px; z-index:2; display:flex; gap:6px; }
   .typer .field input { background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); -webkit-user-select:text; user-select:text; }
-  .typer .msg { margin-top:6px; font-size:13px; }
+  .typer .msg { margin-top:4px; min-height:0; font-size:13px; }
 
   /* ================= now playing (media) ================= */
   .np { grid-area:np; display:grid; grid-template-columns:auto 1fr; gap:10px 12px; align-items:center; padding:12px;
@@ -430,7 +428,7 @@
     .modes button { height:auto; min-height:40px; }
     .modes .thumb { width:calc(100% - 8px); height:calc((100% - 8px) / 5); }
 
-    .m-pad { grid-template-columns:1fr 50px 112px; grid-template-rows:1fr 1fr; grid-template-areas:"pad strip l" "pad strip r"; }
+    .m-pad { grid-template-columns:1fr 50px 112px; grid-template-rows:auto 1fr 1fr; grid-template-areas:"type type type" "pad strip l" "pad strip r"; }
     .m-pad .btns { display:contents; }
     .m-pad .btns #lbtn { grid-area:l; } .m-pad .btns #rbtn { grid-area:r; }
 
@@ -449,12 +447,13 @@
     .apps-list { grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); }
 
     /* keys open: they sit beside the pad, clicks move under it */
-    .m-pad.with-keys { grid-template-columns:1fr 46px minmax(300px, 1.05fr); grid-template-rows:1fr 48px;
-      grid-template-areas:"pad strip kbd" "btns btns kbd"; }
+    .m-pad.with-keys { grid-template-columns:1fr 46px minmax(300px, 1.05fr); grid-template-rows:auto 1fr 48px;
+      grid-template-areas:"type type kbd" "pad strip kbd" "btns btns kbd"; }
     .m-pad.with-keys .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
     .m-pad.with-keys .btns #lbtn, .m-pad.with-keys .btns #rbtn { grid-area:auto; }
-    .m-pad.with-keys .kbd { grid-template-rows:repeat(3, 1fr) auto; gap:6px; }
-    .kbd .typer .msg { display:none; }
+    .m-pad.with-keys .kbd { grid-template-rows:repeat(3, 1fr); gap:6px; }
+    .typer .msg { display:none; } /* no room for the note sideways */
+    .typer .field input, .typer .btn { height:38px; }
   }
 
   /* ================= laptops and tablets: sidebar + full-size stage ================= */
@@ -482,7 +481,7 @@
 
     /* stage: each mode gets a layout that uses the width */
     .stage { min-width:0; }
-    .m-pad { grid-template-columns:1fr 60px; grid-template-rows:1fr 76px; gap:14px; }
+    .m-pad { grid-template-columns:1fr 60px; grid-template-rows:auto 1fr 76px; gap:14px; }
     .m-pad .btns { gap:14px; }
     .key:hover { filter:brightness(.97); }
 
@@ -502,11 +501,10 @@
     .win:hover, .tab:hover { background:var(--raised); }
 
     /* keys open on a big screen: a key panel to the right of the pad */
-    .m-pad.with-keys { grid-template-columns:1fr 60px minmax(380px, 0.75fr); grid-template-rows:1fr 76px;
-      grid-template-areas:"pad strip kbd" "btns btns kbd"; }
-    .m-pad.with-keys .kbd { grid-template-rows:repeat(3, minmax(64px, 96px)) auto; gap:12px; align-content:center; }
-    .kbd .typer { margin-top:8px; }
-    .kbd .typer .field input, .kbd .typer .btn { height:48px; }
+    .m-pad.with-keys { grid-template-columns:1fr 60px minmax(380px, 0.75fr); grid-template-rows:auto 1fr 76px;
+      grid-template-areas:"type type kbd" "pad strip kbd" "btns btns kbd"; }
+    .m-pad.with-keys .kbd { grid-template-rows:repeat(3, minmax(64px, 96px)); gap:12px; align-content:center; }
+    .typer .field input, .typer .btn { height:48px; }
   }
   /* pairing QR beside the remote only when there is room for it (it is also in Settings) */
   @media (min-width: 1200px) and (min-height: 600px) {
@@ -583,6 +581,7 @@
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 8v6M8 11h6"/></symbol>
   <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.4 6.4a8 8 0 1 0 11.2 0"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
   <symbol id="i-hibernate" viewBox="0 0 24 24"><path d="M12 2v20M4 7l16 10M20 7 4 17"/><path d="m9 4 3 2 3-2M9 20l3-2 3 2"/></symbol>
@@ -671,10 +670,20 @@
   <main class="stage" id="stage">
     <!-- Touchpad -->
     <section class="mode m-pad" data-mode="pad" hidden>
+      <!-- Typing sits at the top: when the iPhone keyboard opens it covers the bottom,
+           so the text box and the touchpad below it both stay usable -->
+      <div class="typer">
+        <form class="field" id="txtForm" autocomplete="off">
+          <input id="txt" placeholder="Type text for the laptop" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Text to type on the laptop">
+          <button class="btn" type="submit">Send</button>
+        </form>
+        <div id="txtNote" class="msg" role="status"></div>
+      </div>
       <div id="pad"><img class="shot" id="padShot" alt="" hidden><div class="glow" id="glow"></div><div class="lat" id="lat" hidden></div>
         <div class="pad-tools">
           <button class="prev-btn" id="prevBtn" aria-pressed="false" aria-label="Show the laptop screen"><svg class="ic"><use href="#i-eye"/></svg><span>Screen</span></button>
-          <button class="prev-btn" id="keysBtn" aria-pressed="false" aria-label="Show keys and typing"><svg class="ic"><use href="#i-keys"/></svg><span>Keys</span></button>
+          <button class="prev-btn" id="zoomBtn" hidden aria-label="Zoom the screen preview"><svg class="ic"><use href="#i-zoom"/></svg><span>1×</span></button>
+          <button class="prev-btn" id="keysBtn" aria-pressed="false" aria-label="Show keys"><svg class="ic"><use href="#i-keys"/></svg><span>Keys</span></button>
         </div><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
       <div id="strip" aria-label="Scroll strip"><svg class="ic"><use href="#i-up"/></svg><div class="grip"></div><svg class="ic"><use href="#i-down"/></svg></div>
       <div class="btns">
@@ -694,13 +703,6 @@
         <button class="key" data-k="left" data-repeat aria-label="Left"><svg class="ic"><use href="#i-left"/></svg></button>
         <button class="key" data-k="down" data-repeat aria-label="Down"><svg class="ic"><use href="#i-down"/></svg></button>
         <button class="key" data-k="right" data-repeat aria-label="Right"><svg class="ic"><use href="#i-right"/></svg></button>
-        <div class="typer">
-          <form class="field" id="txtForm" autocomplete="off">
-            <input id="txt" placeholder="Type text for the laptop" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Text to type on the laptop">
-            <button class="btn" type="submit">Send</button>
-          </form>
-          <div id="txtNote" class="msg" role="status">Goes to whichever laptop window is in focus.</div>
-        </div>
       </div>
     </section>
 
@@ -1710,6 +1712,7 @@ async function pumpXfers() {
 
 // ================= screen preview (behind the touchpad) =================
 let previewOn = false, shotPending = false, shotUrl = null, shotTimer = null, shotGuard = null;
+let shotZoom = [1, 2, 3].includes(+store.get('zoom')) ? +store.get('zoom') : 1; // 2x, 3x: a close-up around the cursor
 function setPreview(on, quiet) {
   if (on && !bulkOpen()) {
     if (!quiet) { const l = $('lat'); l.hidden = false; l.textContent = 'Preview needs the direct link'; }
@@ -1717,6 +1720,7 @@ function setPreview(on, quiet) {
   }
   previewOn = on;
   $('prevBtn').setAttribute('aria-pressed', on);
+  $('zoomBtn').hidden = !on;
   $('pad').classList.toggle('previewing', on);
   $('padShot').hidden = !on;
   if (on) requestShot();
@@ -1726,7 +1730,7 @@ function requestShot() {
   if (!previewOn || shotPending || document.hidden || !bulkOpen()) return;
   shotPending = true;
   const w = Math.round(Math.min(1280, Math.max(320, $('pad').clientWidth * (devicePixelRatio || 1))));
-  bc.send(JSON.stringify({ t: 'shot', w, fresh: !shotUrl })); // fresh: nothing shown yet, so send a frame even if unchanged
+  bc.send(JSON.stringify({ t: 'shot', w, z: shotZoom, fresh: !shotUrl })); // fresh: nothing shown yet, so send a frame even if unchanged
   clearTimeout(shotGuard);
   shotGuard = setTimeout(() => { shotPending = false; requestShot(); }, 3000); // never get stuck waiting
 }
@@ -1734,6 +1738,16 @@ function requestShot() {
 for (const ev of ['pointerdown', 'pointerup', 'pointermove']) document.querySelector('.pad-tools').addEventListener(ev, e => e.stopPropagation());
 $('prevBtn').addEventListener('click', e => { e.stopPropagation(); setPreview(!previewOn); });
 $('keysBtn').addEventListener('click', e => { e.stopPropagation(); setPadKeys($('keysBtn').getAttribute('aria-pressed') !== 'true'); });
+// Zoom: 1x -> 2x -> 3x -> 1x. The laptop sends a sharper close-up around the cursor.
+const showZoom = () => { $('zoomBtn').lastChild.textContent = shotZoom + '×'; $('zoomBtn').setAttribute('aria-pressed', shotZoom > 1); };
+showZoom();
+$('zoomBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  shotZoom = shotZoom >= 3 ? 1 : shotZoom + 1;
+  store.set('zoom', shotZoom); showZoom();
+  if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = null; } // ask for a fresh frame at the new zoom
+  clearTimeout(shotTimer); shotPending = false; requestShot();
+});
 document.addEventListener('visibilitychange', () => { if (!document.hidden && previewOn) requestShot(); });
 
 onBulk = data => {
