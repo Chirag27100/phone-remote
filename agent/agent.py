@@ -41,6 +41,11 @@ from pynput.mouse import Controller as MouseController
 import windows as winapps  # open apps and browser tabs (agent/windows.py)
 from pointer import Lane, Mover  # smooth cursor + the fast movement lane (agent/pointer.py)
 from gamepad import Gamepad  # virtual PS4 controller for Game mode (agent/gamepad.py)
+import media  # now playing + volume (agent/media.py)
+import screen  # screen preview frames (agent/screen.py)
+import share  # links, clipboard, received files (agent/share.py)
+
+SHARE_COMMANDS = ("open", "clip", "getclip", "np", "art", "setvol", "reveal")
 
 APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
 
@@ -209,6 +214,8 @@ class Agent:
         self.exe_paths = {}  # exe name -> full path, for icons
         self.lanes = {}  # fast-lane id -> pointer.Lane
         self.gamepad = Gamepad(log)
+        # Screenshots switch their thread to real-pixel (DPI-aware) mode, so they get their own
+        self.screen_pool = ThreadPoolExecutor(1, thread_name_prefix="screen")
 
         self.client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
@@ -304,6 +311,9 @@ class Agent:
                 log.info("Remote connected via %s (%s)", via, msg.get("ua", "?"))
             reply({"pong": msg.get("id"), "ts": int(now * 1000)})
             return
+        if t in SHARE_COMMANDS:
+            asyncio.ensure_future(self.share_command(msg, reply, via))
+            return
         if t in APPS_COMMANDS:
             if t in ("focus", "tab", "closewin", "closetab"):
                 log.info("Command %s via %s", t, via)
@@ -374,6 +384,88 @@ class Agent:
             log.exception("Open-apps command failed")
             result = {"appsError": "Couldn't read the laptop's open apps."}
         reply(result)
+
+    # -- sharing and media (Share tab, Media tab)
+    async def share_command(self, msg: dict, reply, via: str):
+        t = msg["t"]
+        run = lambda fn, *a: self.loop.run_in_executor(self.apps_pool, fn, *a)  # COM-ready thread
+        try:
+            if t == "open":
+                ok = share.open_url(str(msg.get("url", "")))
+                log.info("Opened a link from the phone via %s" if ok else "Refused a link (not http/https) via %s", via)
+                reply({"opened": ok})
+            elif t == "clip":
+                text = str(msg.get("text", ""))[:share.MAX_CLIP]
+                ok = await run(share.set_clipboard, text)
+                log.info("Put %d characters on the clipboard via %s", len(text), via)
+                reply({"clipped": ok})
+            elif t == "getclip":
+                reply({"clip": await run(share.get_clipboard)})
+            elif t == "np":
+                try:
+                    np = await asyncio.wait_for(media.now_playing(), 3)
+                except Exception:
+                    np = {}
+                reply({"np": np, **(await run(media.get_volume))})
+            elif t == "art":
+                data = media.artwork(str(msg.get("id", "")))
+                reply({"artid": msg.get("id"), "data": base64.b64encode(data).decode() if data else ""})
+            elif t == "setvol":
+                reply(await run(media.set_volume, float(msg.get("v", 0))))
+            elif t == "reveal":
+                reply({"revealed": share.reveal(str(msg.get("path", "")))})
+        except Exception:
+            log.exception("Share/media command %s failed", t)
+            reply({"shareError": t})
+
+    # -- bulk lane: a reliable data channel for big things (files from the phone,
+    #    screen preview frames to it), so they never hold up clicks and keys
+    def bulk_lane(self, channel):
+        rx = share.Receiver(log)
+
+        def send(obj):
+            if channel.readyState == "open":
+                channel.send(obj if isinstance(obj, bytes) else json.dumps(obj))
+
+        async def shot(width):
+            try:
+                send(await self.loop.run_in_executor(self.screen_pool, screen.frame, width))
+            except Exception:
+                log.exception("Screen preview frame failed")
+                send({"t": "shotError"})
+
+        @channel.on("message")
+        def on_bulk(data):
+            if isinstance(data, bytes):
+                got = rx.chunk(data)
+                if got >= 0 and got // 1_000_000 != (got - len(data)) // 1_000_000:
+                    send({"t": "fp", "id": rx.cur["id"], "got": got})  # progress every MB
+                return
+            try:
+                m = json.loads(data)
+            except ValueError:
+                return
+            t = m.get("t")
+            try:
+                if t == "fs":
+                    rx.start(str(m["id"]), str(m.get("name", "file")), int(m.get("size", 0)))
+                    send({"t": "fok", "id": m["id"]})
+                elif t == "fe":
+                    path = rx.finish(str(m["id"]))
+                    if path:
+                        send({"t": "fd", "id": m["id"], "name": path.name, "path": str(path)})
+                elif t == "fx":
+                    rx.abort()
+                elif t == "shot":
+                    asyncio.ensure_future(shot(int(m.get("w", 720))))
+            except Exception as e:
+                log.exception("File receive failed")
+                rx.abort()
+                send({"t": "ferr", "id": m.get("id"), "err": str(e)[:200]})
+
+        @channel.on("close")
+        def on_close():
+            rx.abort()  # a half-received file is deleted, not left behind
 
     # -- fast lane: a second, unordered data channel that never waits for or resends
     #    lost packets. It only carries pointer totals (see pointer.Lane).
@@ -460,6 +552,9 @@ class Agent:
         def on_datachannel(channel):
             if channel.label == "move":
                 self.fast_lane(channel)
+                return
+            if channel.label == "bulk":
+                self.bulk_lane(channel)
                 return
             log.info("Direct link open (%s)", sid[:6])
 

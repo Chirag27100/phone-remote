@@ -135,12 +135,12 @@
   @keyframes modeIn { from { opacity:0; transform:translateX(var(--from, 0)); } }
 
   /* mode switcher: segmented control with a sliding highlight */
-  .modes { grid-area:modes; position:relative; display:grid; grid-template-columns:repeat(5, 1fr);
+  .modes { grid-area:modes; position:relative; display:grid; grid-template-columns:repeat(6, 1fr);
     background:var(--raised); border-radius:18px; padding:4px; }
   .modes button { position:relative; z-index:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
     height:52px; border:0; background:none; color:var(--muted); font-size:11.5px; font-weight:600; cursor:pointer; border-radius:14px; }
   .modes button[aria-selected="true"] { color:var(--ink); }
-  .modes .thumb { position:absolute; z-index:0; top:4px; left:4px; height:52px; width:calc((100% - 8px) / 5);
+  .modes .thumb { position:absolute; z-index:0; top:4px; left:4px; height:52px; width:calc((100% - 8px) / 6);
     background:var(--surface); border-radius:14px; box-shadow:0 1px 2px rgba(0,0,0,.08), inset 0 0 0 1px var(--line);
     transition:transform .22s cubic-bezier(.3,.7,.2,1); }
 
@@ -165,8 +165,8 @@
   .m-pad .btns .key { min-height:0; font-weight:600; }
 
   /* ================= media mode ================= */
-  .m-media { grid-template-columns:1fr; grid-template-rows:1.4fr auto auto auto;
-    grid-template-areas:"transport" "seek" "volume" "extra"; align-content:center; }
+  .m-media { grid-template-columns:1fr; grid-template-rows:auto 1fr auto auto auto;
+    grid-template-areas:"np" "transport" "seek" "volume" "extra"; align-content:center; }
   .transport { grid-area:transport; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; justify-items:center; gap:12px; }
   .transport .key { width:72px; height:72px; border-radius:50%; }
   .transport .play { width:min(44vw, 168px); height:min(44vw, 168px); border-radius:50%; }
@@ -240,6 +240,59 @@
   .typer { grid-area:text; align-self:end; }
   .typer .field input { background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); -webkit-user-select:text; user-select:text; }
   .typer .msg { margin-top:6px; font-size:13px; }
+
+  /* ================= now playing (media) ================= */
+  .np { grid-area:np; display:grid; grid-template-columns:auto 1fr; gap:10px 12px; align-items:center; padding:12px;
+    border-radius:var(--r-md); background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); }
+  .np-art { width:56px; height:56px; border-radius:10px; background:var(--raised) center/cover no-repeat; display:grid; place-items:center;
+    color:var(--faint); overflow:hidden; }
+  .np-art.has { color:transparent; }
+  .np-art .ic { width:26px; height:26px; }
+  .np-art.has .ic { display:none; }
+  .np-t { min-width:0; }
+  .np-t b { display:block; font-size:15.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .np-t small { display:block; color:var(--muted); font-size:13.5px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .np-bar { height:4px; border-radius:2px; background:var(--raised); margin-top:8px; overflow:hidden; }
+  .np-bar i { display:block; height:100%; width:0; background:var(--accent); border-radius:2px; }
+  .np-vol { grid-column:1 / -1; display:flex; align-items:center; gap:10px; color:var(--muted); }
+  .np-vol input { flex:1; accent-color:var(--accent); }
+  .np-vol span { min-width:38px; text-align:right; font-variant-numeric:tabular-nums; font-size:14px; font-weight:600; color:var(--ink); }
+
+  /* ================= share ================= */
+  .m-share { grid-template-columns:1fr; align-content:start; overflow-y:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y; padding-bottom:6px; }
+  .sh-card { background:var(--surface); border-radius:var(--r-md); box-shadow:inset 0 0 0 1px var(--line); padding:14px; display:grid; gap:10px; }
+  .sh-card h3 { margin:0; font-size:15px; }
+  .sh-card textarea { width:100%; box-sizing:border-box; resize:vertical; min-height:72px; border:0; border-radius:var(--r-sm); padding:10px 12px;
+    font:inherit; font-size:16px; background:var(--bg); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line); -webkit-user-select:text; user-select:text; }
+  .sh-row { display:flex; flex-wrap:wrap; gap:8px; }
+  .sh-card .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; height:44px; padding:0 14px; font-size:14.5px; text-decoration:none; }
+  .sh-card .btn .ic { width:18px; height:18px; }
+  .sh-row .btn { flex:1 1 auto; }
+  .sh-hint { margin:0; color:var(--muted); font-size:13px; }
+  .clip-box { display:grid; gap:10px; }
+  .clip-box p { margin:0; padding:10px 12px; border-radius:var(--r-sm); background:var(--bg); box-shadow:inset 0 0 0 1px var(--line);
+    max-height:140px; overflow:auto; white-space:pre-wrap; word-break:break-word; font-size:14px; -webkit-user-select:text; user-select:text; }
+  .xfers { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+  .xfers li { display:grid; grid-template-columns:1fr auto; gap:4px 10px; align-items:center; font-size:14px; }
+  .xfers li span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .xfers li small { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .xfers li .bar { grid-column:1 / -1; height:4px; border-radius:2px; background:var(--raised); overflow:hidden; }
+  .xfers li .bar i { display:block; height:100%; width:0; background:var(--accent); }
+  .xfers li.done .bar i { background:var(--ok); } .xfers li.fail .bar i { background:var(--bad); }
+  .xfers li button { border:0; background:none; color:var(--accent); font:inherit; font-size:13px; font-weight:600; padding:0; cursor:pointer; }
+  .sh-help summary { font-weight:600; font-size:15px; cursor:pointer; }
+  .sh-help ol { margin:0; padding-left:20px; color:var(--muted); font-size:14px; line-height:1.5; }
+  .sh-help p { margin:0; font-size:14px; color:var(--muted); }
+  .sh-help code { font-size:12px; word-break:break-all; background:var(--bg); padding:8px 10px; border-radius:8px; box-shadow:inset 0 0 0 1px var(--line); }
+
+  /* screen preview behind the touchpad */
+  #pad .shot { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; opacity:.92; }
+  #pad.previewing { background-image:none; background-color:#000; }
+  .prev-btn { position:absolute; top:8px; left:8px; z-index:2; display:flex; align-items:center; gap:6px; height:32px; padding:0 12px 0 10px;
+    border:0; border-radius:16px; background:var(--surface); color:var(--muted); box-shadow:inset 0 0 0 1px var(--line);
+    font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
+  .prev-btn .ic { width:16px; height:16px; }
+  .prev-btn[aria-pressed="true"] { background:var(--accent); color:var(--accent-ink); box-shadow:none; }
 
   /* ================= game mode ================= */
   .m-game { place-items:center; }
@@ -334,16 +387,20 @@
     .conn { width:100%; justify-content:center; padding:0 8px; font-size:12px; }
     .conn #status { display:none; }
     .conn .dot { width:10px; height:10px; }
-    .modes { grid-template-columns:1fr; grid-template-rows:repeat(5, 1fr); flex:1; }
+    .modes { grid-template-columns:1fr; grid-template-rows:repeat(6, 1fr); flex:1; }
     .modes button { height:auto; min-height:44px; }
-    .modes .thumb { width:calc(100% - 8px); height:calc((100% - 8px) / 5); }
+    .modes .thumb { width:calc(100% - 8px); height:calc((100% - 8px) / 6); }
 
     .m-pad { grid-template-columns:1fr 50px 112px; grid-template-rows:1fr 1fr; grid-template-areas:"pad strip l" "pad strip r"; }
     .m-pad .btns { display:contents; }
     .m-pad .btns #lbtn { grid-area:l; } .m-pad .btns #rbtn { grid-area:r; }
 
-    .m-media { grid-template-columns:1.3fr 1fr; grid-template-rows:1fr auto auto; align-content:stretch;
-      grid-template-areas:"transport volume" "seek volume" "extra volume"; }
+    .m-media { grid-template-columns:1.3fr 1fr; grid-template-rows:auto 1fr auto; align-content:stretch;
+      grid-template-areas:"np volume" "transport volume" "seek extra"; }
+    .np { padding:8px 10px; gap:6px 10px; } .np-art { width:40px; height:40px; }
+    .np-vol { display:none; } /* the rocker beside it does volume here */
+    .m-share { grid-template-columns:1fr 1fr; }
+    .rail #themeBtn { display:none; } /* room for six modes; theme is in Settings */
     .transport .play { width:min(34vh, 150px); height:min(34vh, 150px); }
     .transport .key { width:64px; height:64px; }
     .volume { grid-template-columns:1fr; grid-template-rows:1fr auto 1fr; }
@@ -378,7 +435,7 @@
     .top .spacer { grid-area:fill; }
     #themeBtn { grid-area:theme; } #settingsBtn { grid-area:set; }
     .iconbtn:hover { background:var(--raised); color:var(--ink); }
-    .modes { grid-area:modes; grid-template-columns:1fr; grid-template-rows:repeat(5, 46px); background:var(--raised); margin-top:6px; }
+    .modes { grid-area:modes; grid-template-columns:1fr; grid-template-rows:repeat(6, 46px); background:var(--raised); margin-top:6px; }
     .modes button { flex-direction:row; justify-content:flex-start; gap:12px; height:46px; padding:0 14px; font-size:14.5px; }
     .modes button:hover { color:var(--ink); }
     .modes .thumb { width:calc(100% - 8px); height:46px; }
@@ -389,8 +446,10 @@
     .m-pad .btns { gap:14px; }
     .key:hover { filter:brightness(.97); }
 
-    .m-media { max-width:760px; margin:auto; grid-template-columns:1fr 180px; grid-template-rows:1fr auto auto; gap:14px;
-      align-content:stretch; grid-template-areas:"transport volume" "seek volume" "extra volume"; max-height:540px; }
+    .m-media { max-width:760px; margin:auto; grid-template-columns:1fr 180px; grid-template-rows:auto 1fr auto auto; gap:14px;
+      align-content:stretch; grid-template-areas:"np np" "transport volume" "seek volume" "extra volume"; max-height:640px; }
+    .m-share { max-width:980px; margin:0 auto; grid-template-columns:1fr 1fr; align-content:start; gap:14px; }
+    .np-art { width:72px; height:72px; }
     .transport .play { width:180px; height:180px; }
     .transport .key { width:80px; height:80px; }
     .seek .key, .extra .key { min-height:72px; }
@@ -487,6 +546,12 @@
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M8 11H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-2"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+  <symbol id="i-paste" viewBox="0 0 24 24"><path d="M9 4h6v3H9z"/><path d="M15 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
   <symbol id="i-game" viewBox="0 0 24 24"><path d="M7.5 7h9a5 5 0 0 1 4.9 6l-.6 3.2a2.3 2.3 0 0 1-4 1L15 15.5H9L7.2 17.2a2.3 2.3 0 0 1-4-1L2.6 13a5 5 0 0 1 4.9-6z"/><path d="M8 10v3M6.5 11.5h3"/><circle cx="15.5" cy="10.5" r=".6"/><circle cx="17.5" cy="12.5" r=".6"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 8h3v3H8zM13 13h3v3h-3zM13 8h3M8 13v3"/></symbol>
 </svg>
@@ -556,6 +621,7 @@
       <button role="tab" data-mode="pad"><svg class="ic"><use href="#i-pad"/></svg>Touchpad</button>
       <button role="tab" data-mode="media"><svg class="ic"><use href="#i-media"/></svg>Media</button>
       <button role="tab" data-mode="apps"><svg class="ic"><use href="#i-apps"/></svg>Apps</button>
+      <button role="tab" data-mode="share"><svg class="ic"><use href="#i-share"/></svg>Share</button>
       <button role="tab" data-mode="keys"><svg class="ic"><use href="#i-keys"/></svg>Keys</button>
       <button role="tab" data-mode="game"><svg class="ic"><use href="#i-game"/></svg>Game</button>
     </nav>
@@ -564,7 +630,8 @@
   <main class="stage" id="stage">
     <!-- Touchpad -->
     <section class="mode m-pad" data-mode="pad" hidden>
-      <div id="pad"><div class="glow" id="glow"></div><div class="lat" id="lat" hidden></div><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
+      <div id="pad"><img class="shot" id="padShot" alt="" hidden><div class="glow" id="glow"></div><div class="lat" id="lat" hidden></div>
+        <button class="prev-btn" id="prevBtn" aria-pressed="false" aria-label="Show the laptop screen"><svg class="ic"><use href="#i-eye"/></svg><span>Screen</span></button><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
       <div id="strip" aria-label="Scroll strip"><svg class="ic"><use href="#i-up"/></svg><div class="grip"></div><svg class="ic"><use href="#i-down"/></svg></div>
       <div class="btns">
         <button class="key" id="lbtn">Left click</button>
@@ -574,6 +641,14 @@
 
     <!-- Media -->
     <section class="mode m-media" data-mode="media" hidden>
+      <div class="np" id="np">
+        <div class="np-art" id="npArt"><svg class="ic"><use href="#i-media"/></svg></div>
+        <div class="np-t"><b id="npTitle">Nothing playing</b><small id="npSub">Play something on the laptop</small>
+          <div class="np-bar" id="npBar" hidden><i id="npFill"></i></div></div>
+        <label class="np-vol"><svg class="ic"><use href="#i-voldown"/></svg>
+          <input type="range" id="volSlider" min="0" max="100" step="1" value="50" aria-label="Laptop volume">
+          <span id="volPct">–</span></label>
+      </div>
       <div class="transport">
         <button class="key" data-k="prev" aria-label="Previous track"><svg class="ic"><use href="#i-prev"/></svg></button>
         <button class="key primary play" data-k="playpause" aria-label="Play or pause"><svg class="ic"><use href="#i-playpause"/></svg></button>
@@ -604,6 +679,51 @@
     </section>
 
     <!-- Keys -->
+    <!-- Share: links, text, clipboard and files between phone and laptop -->
+    <section class="mode m-share" data-mode="share" hidden>
+      <div class="sh-card">
+        <h3>Send to laptop</h3>
+        <textarea id="shareText" rows="3" placeholder="Paste a link or type some text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+        <div class="sh-row">
+          <button class="btn quiet" id="sharePaste"><svg class="ic"><use href="#i-paste"/></svg>Paste</button>
+          <button class="btn" id="shareOpen"><svg class="ic"><use href="#i-link"/></svg>Open on laptop</button>
+          <button class="btn quiet" id="shareCopy"><svg class="ic"><use href="#i-copy"/></svg>Copy to laptop</button>
+        </div>
+        <div class="msg" id="shareNote" role="status"></div>
+      </div>
+      <div class="sh-card">
+        <h3>From laptop</h3>
+        <button class="btn quiet" id="clipGet"><svg class="ic"><use href="#i-paste"/></svg>Get laptop clipboard</button>
+        <div class="clip-box" id="clipBox" hidden>
+          <p id="clipText"></p>
+          <div class="sh-row">
+            <button class="btn quiet" id="clipCopy"><svg class="ic"><use href="#i-copy"/></svg>Copy to phone</button>
+            <a class="btn quiet" id="clipOpen" target="_blank" rel="noopener noreferrer" hidden><svg class="ic"><use href="#i-link"/></svg>Open here</a>
+          </div>
+        </div>
+      </div>
+      <div class="sh-card">
+        <h3>Photos and files</h3>
+        <label class="btn" id="fileBtn"><svg class="ic"><use href="#i-file"/></svg>Choose photos or files
+          <input type="file" id="fileInput" multiple hidden></label>
+        <p class="sh-hint">Saved to Downloads › Phone Remote on the laptop, sent straight over your Wi-Fi.</p>
+        <ul class="xfers" id="xfers"></ul>
+      </div>
+      <details class="sh-card sh-help">
+        <summary>Share from other iPhone apps</summary>
+        <p>iPhone doesn't let web apps join the Share menu, but a tiny Shortcut can. In the <b>Shortcuts</b> app, make a new shortcut:</p>
+        <ol>
+          <li>Tap <b>ⓘ</b> and turn on <b>Show in Share Sheet</b> (accepts URLs and Text).</li>
+          <li>Add <b>URL Encode</b> (input: Shortcut Input).</li>
+          <li>Add <b>Text</b> and type your link below, then insert the <b>URL Encoded Text</b> at the end.</li>
+          <li>Add <b>Open URLs</b>.</li>
+        </ol>
+        <div class="sh-row"><code id="shortcutUrl"></code></div>
+        <button class="btn quiet" id="shortcutCopy"><svg class="ic"><use href="#i-copy"/></svg>Copy my shortcut link</button>
+        <p class="sh-hint">This link includes your pairing key, so keep the shortcut to yourself.</p>
+      </details>
+    </section>
+
     <section class="mode m-keys" data-mode="keys" hidden>
       <button class="key" data-k="esc"><svg class="ic"><use href="#i-esc"/></svg><small>Esc</small></button>
       <button class="key" data-k="tab"><svg class="ic"><use href="#i-tab"/></svg><small>Tab</small></button>
@@ -765,6 +885,15 @@ function parse(h) {
   const m = /^#?([0-9a-f]{24})\.([A-Za-z0-9_-]{43})$/.exec(h || '');
   return m ? { channel: m[1], key: m[2] } : null;
 }
+// A share from the iPhone Shortcut arrives as '#<pairing link>~send=<url-encoded text>'
+let pendingShare = null;
+{
+  const i = location.hash.indexOf('~send=');
+  if (i > 0) {
+    try { pendingShare = decodeURIComponent(location.hash.slice(i + 6).replace(/\+/g, ' ')); } catch (e) { pendingShare = location.hash.slice(i + 6); }
+    history.replaceState(null, '', location.pathname + location.hash.slice(0, i));
+  }
+}
 let pairing = parse(location.hash);
 if (pairing) store.set('pr-link', location.hash);
 else {
@@ -886,6 +1015,13 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sca
 
 // A new link pasted into an open tab only changes the hash: start over with it.
 window.addEventListener('hashchange', () => {
+  const i = location.hash.indexOf('~send=');
+  if (i > 0) { // a Shortcut share into a tab that's already open
+    try { pendingShare = decodeURIComponent(location.hash.slice(i + 6).replace(/\+/g, ' ')); } catch (e) { pendingShare = location.hash.slice(i + 6); }
+    history.replaceState(null, '', location.pathname + location.hash.slice(0, i));
+    if (typeof flushShare === 'function') flushShare();
+    return;
+  }
   const p = parse(location.hash);
   if (p && (!pairing || p.key !== pairing.key)) { store.set('pr-link', location.hash); location.reload(); }
 });
@@ -899,7 +1035,7 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 const aad = enc.encode(pairing.channel);
 const CMD = `phoneremote/${pairing.channel}/c`, STATUS = `phoneremote/${pairing.channel}/s`;
 let aesKey = null, client = null, relayUp = false, agentOnline = null, lastPong = 0, rtt = null, laptopName = '';
-let onTyped = () => {}, onApps = () => {};
+let onTyped = () => {}, onApps = () => {}, onShare = () => {}, onBulk = () => {};
 let clockOffset = 0, relaySince = 0, lastOnlineTs = 0;
 
 // ---- direct link (WebRTC data channel), set up through the encrypted relay ----
@@ -908,14 +1044,16 @@ const isDirect = () => dc && dc.readyState === 'open';
 // Fast lane: a second channel for pointer movement that never waits for or resends
 // lost packets. Each message carries running totals, so the next one covers a lost one.
 let fc = null, fastReady = false, laneStats = null;
+let bc = null; // bulk lane: files to the laptop, screen frames from it
 const lane = { k: '', n: 0, x: 0, y: 0, s: 0 };
 const isFast = () => fastReady && fc && fc.readyState === 'open';
 
 function closeDirect() {
   try { fc && fc.close(); } catch (e) {}
+  try { bc && bc.close(); } catch (e) {}
   try { dc && dc.close(); } catch (e) {}
   try { pc && pc.close(); } catch (e) {}
-  pc = dc = fc = null; directId = null; fastReady = false; laneStats = null;
+  pc = dc = fc = bc = null; directId = null; fastReady = false; laneStats = null;
 }
 async function startDirect() {
   if (!relayUp || isDirect() || document.hidden || !window.RTCPeerConnection) return;
@@ -926,6 +1064,11 @@ async function startDirect() {
   ch.onopen = () => { if (dc === ch) { rtt = null; ping(); render(); } };
   ch.onclose = () => { if (dc === ch) { render(); retryDirect(3000); } };
   ch.onmessage = e => { try { fromLaptop(JSON.parse(e.data)); } catch (err) {} };
+  const bulk = bc = conn.createDataChannel('bulk', { ordered: true });
+  bulk.binaryType = 'arraybuffer';
+  bulk.bufferedAmountLowThreshold = 256 * 1024;
+  bulk.onmessage = e => { if (bc === bulk) onBulk(e.data); };
+  bulk.onopen = bulk.onclose = () => { if (bc === bulk) onBulk(null); };
   const fast = fc = conn.createDataChannel('move', { ordered: false, maxRetransmits: 0 });
   fast.onopen = () => { if (fc === fast) Object.assign(lane, { k: id, n: 0, x: 0, y: 0, s: 0 }); };
   fast.onclose = () => { if (fc === fast) { fastReady = false; renderLat(); } };
@@ -975,6 +1118,7 @@ function render() {
   $('statusSub').textContent = sub;
   renderLat();
   if (!document.querySelector('.m-game').hidden) renderGp();
+  if (pendingShare != null && (isDirect() || agentOnline)) setTimeout(flushShare);
 }
 // Response-time readout on the touchpad: one-way time (half the round trip) and lost updates
 function renderLat() {
@@ -1034,6 +1178,8 @@ function fromLaptop(m) {
   if (m.host) laptopName = m.host;
   if (m.typed) onTyped(m.typed, m.window);
   if (m.wins || m.icon !== undefined || m.focused !== undefined || m.tabbed !== undefined || m.closed !== undefined || m.appsError) onApps(m);
+  if (m.np !== undefined || m.vol !== undefined || m.artid !== undefined || m.opened !== undefined || m.clipped !== undefined
+      || m.clip !== undefined || m.revealed !== undefined || m.shareError) onShare(m);
   if (m.pong && pings[m.pong]) {
     rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
     clockOffset = Math.round(m.ts - (Date.now() - rtt / 2)); // laptop clock minus ours
@@ -1134,7 +1280,7 @@ $('forget').addEventListener('click', () => {
 });
 
 // ================= modes =================
-const MODES = ['pad', 'media', 'apps', 'keys', 'game'];
+const MODES = ['pad', 'media', 'apps', 'share', 'keys', 'game'];
 let mode = MODES.includes(store.get('mode')) ? store.get('mode') : 'pad';
 function setMode(next, dir = 0) {
   mode = next; store.set('mode', mode);
@@ -1149,6 +1295,8 @@ function setMode(next, dir = 0) {
   positionThumb(i);
   if (mode === 'apps') setTimeout(() => { renderApps(); requestApps(true); }); // after the script has fully loaded
   if (mode === 'game') setTimeout(() => { renderGp(); gpQuery(); });
+  if (mode === 'media') setTimeout(() => requestNp(true));
+  if (mode !== 'pad') setTimeout(() => setPreview(false, true));
 }
 function positionThumb(i = MODES.indexOf(mode)) {
   // Works for the bottom bar, the landscape rail and the laptop sidebar alike
@@ -1307,6 +1455,233 @@ $('appsRefresh').addEventListener('click', () => {
   requestApps(true);
 });
 setInterval(() => requestApps(false), 3000);
+
+// ================= now playing + volume (Media tab) =================
+let np = null, npAt = 0, npTimer = null, volDragging = false, artShown = '';
+function requestNp() {
+  clearTimeout(npTimer);
+  if (mode !== 'media' || document.hidden) return;
+  if (isDirect() || (relayUp && agentOnline)) send({ t: 'np' });
+  npTimer = setTimeout(requestNp, 2500);
+}
+function renderNp() {
+  const has = np && np.title;
+  $('npTitle').textContent = has ? np.title : 'Nothing playing';
+  $('npSub').textContent = has ? [np.artist, np.app].filter(Boolean).join(' · ') + (np.state === 'paused' ? ' · Paused' : '')
+    : 'Play something on the laptop';
+  const bar = $('npBar');
+  bar.hidden = !(has && np.end > 0);
+  if (!bar.hidden) {
+    const pos = np.state === 'playing' ? np.pos + (Date.now() - npAt) / 1000 : np.pos;
+    $('npFill').style.width = Math.min(100, pos / np.end * 100) + '%';
+  }
+  const art = $('npArt');
+  if (!has || !np.art) { art.classList.remove('has'); art.style.backgroundImage = ''; artShown = ''; }
+  else if (np.art !== artShown) {
+    const cached = store.get('art:' + np.art);
+    if (cached) { art.style.backgroundImage = `url(${cached})`; art.classList.add('has'); artShown = np.art; }
+    else send({ t: 'art', id: np.art });
+  }
+}
+setInterval(() => { if (mode === 'media' && np && np.state === 'playing') renderNp(); }, 1000);
+function showVol(v, muted) {
+  if (!volDragging) $('volSlider').value = v;
+  $('volPct').textContent = muted ? 'Muted' : v + '%';
+}
+let volSendTimer = null;
+$('volSlider').addEventListener('input', e => {
+  volDragging = true; $('volPct').textContent = e.target.value + '%';
+  clearTimeout(volSendTimer);
+  volSendTimer = setTimeout(() => send({ t: 'setvol', v: +e.target.value }), 60);
+});
+$('volSlider').addEventListener('change', e => { volDragging = false; send({ t: 'setvol', v: +e.target.value }); });
+// Media keys change what's playing and the volume: refresh right after
+$$('.m-media [data-k]').forEach(b => b.addEventListener('click', () => setTimeout(requestNp, 350)));
+
+// ================= share: links, text, clipboard, files =================
+const shareNote = (text, cls = '') => { const n = $('shareNote'); n.textContent = text; n.className = 'msg ' + cls; };
+const isUrl = t => /^https?:\/\/\S+$/i.test(t.trim());
+function connectedForShare() {
+  if (isDirect() || (relayUp && agentOnline)) return true;
+  shareNote('Not connected to the laptop right now.', 'bad');
+  return false;
+}
+function sendLink(text) {
+  text = text.trim();
+  if (!text) { shareNote('Paste or type something first.', 'bad'); return; }
+  if (!connectedForShare()) return;
+  if (isUrl(text)) { send({ t: 'open', url: text }); shareNote('Opening on the laptop…'); }
+  else { send({ t: 'clip', text }); shareNote("That isn't a link, so it went to the laptop's clipboard instead."); }
+}
+$('shareOpen').addEventListener('click', () => sendLink($('shareText').value));
+$('shareCopy').addEventListener('click', () => {
+  const text = $('shareText').value;
+  if (!text.trim()) { shareNote('Paste or type something first.', 'bad'); return; }
+  if (!connectedForShare()) return;
+  send({ t: 'clip', text }); shareNote('Copying to the laptop…');
+});
+$('sharePaste').addEventListener('click', async () => {
+  try { $('shareText').value = await navigator.clipboard.readText(); shareNote(''); }
+  catch (e) { shareNote('Allow pasting, or long-press the box and tap Paste.', 'bad'); $('shareText').focus(); }
+});
+$('clipGet').addEventListener('click', () => { if (connectedForShare()) send({ t: 'getclip' }); });
+let clipValue = '';
+const setLabel = (btn, text) => { btn.lastChild.textContent = text; };
+$('clipCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(clipValue); setLabel($('clipCopy'), 'Copied'); }
+  catch (e) {
+    const r = document.createRange(); r.selectNodeContents($('clipText'));
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    setLabel($('clipCopy'), 'Selected: tap Copy');
+  }
+  setTimeout(() => setLabel($('clipCopy'), 'Copy to phone'), 2000);
+});
+function flushShare() {
+  if (pendingShare == null || !(isDirect() || agentOnline)) return;
+  const text = pendingShare; pendingShare = null;
+  setMode('share');
+  $('shareText').value = text;
+  sendLink(text);
+}
+$('shortcutUrl').textContent = link + '~send=';
+$('shortcutCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(link + '~send='); setLabel($('shortcutCopy'), 'Copied'); }
+  catch (e) { setLabel($('shortcutCopy'), 'Long-press the link above to copy'); }
+  setTimeout(() => setLabel($('shortcutCopy'), 'Copy my shortcut link'), 2500);
+});
+
+onShare = m => {
+  if (m.np !== undefined) { np = m.np && m.np.title ? m.np : null; npAt = Date.now(); renderNp(); }
+  if (m.vol !== undefined) showVol(m.vol, m.muted);
+  if (m.artid !== undefined && m.data) {
+    const url = 'data:image/jpeg;base64,' + m.data;
+    try { store.set('art:' + m.artid, url); } catch (e) {}
+    if (np && np.art === m.artid) { const a = $('npArt'); a.style.backgroundImage = `url(${url})`; a.classList.add('has'); artShown = m.artid; }
+  }
+  if (m.opened !== undefined) shareNote(m.opened ? 'Opened on the laptop.' : 'Only web links (http or https) can be opened.', m.opened ? 'ok' : 'bad');
+  if (m.clipped !== undefined) shareNote(m.clipped ? "Copied to the laptop's clipboard. Press Ctrl+V there." : "Couldn't reach the laptop's clipboard. Try again.", m.clipped ? 'ok' : 'bad');
+  if (m.clip !== undefined) {
+    clipValue = m.clip;
+    $('clipBox').hidden = false;
+    $('clipText').textContent = m.clip || "The laptop's clipboard is empty (or holds a picture or file).";
+    $('clipCopy').hidden = !m.clip;
+    const open = $('clipOpen');
+    open.hidden = !isUrl(m.clip || '');
+    if (!open.hidden) open.href = m.clip.trim();
+  }
+  if (m.shareError) shareNote('Something went wrong on the laptop. Try again.', 'bad');
+};
+
+// ---- photos and files, sent one at a time over the bulk lane ----
+const CHUNK = 16 * 1024;
+const xferQueue = [];
+let xferBusy = false, xferWait = null;
+const fmtSize = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+$('fileInput').addEventListener('change', e => {
+  for (const f of e.target.files) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span></span><small>Waiting</small><div class="bar"><i></i></div>';
+    li.firstChild.textContent = f.name;
+    $('xfers').prepend(li);
+    xferQueue.push({ f, li, id: Math.random().toString(36).slice(2, 10) });
+  }
+  e.target.value = '';
+  pumpXfers();
+});
+const xferState = (x, text, pct, cls) => {
+  x.li.children[1].textContent = text;
+  if (pct != null) x.li.querySelector('.bar i').style.width = pct + '%';
+  if (cls) x.li.className = cls;
+};
+const bulkOpen = () => bc && bc.readyState === 'open';
+function drain(ch) {
+  return new Promise(res => {
+    const done = () => { ch.removeEventListener('bufferedamountlow', done); clearInterval(t); res(); };
+    const t = setInterval(() => { if (ch.readyState !== 'open' || ch.bufferedAmount <= ch.bufferedAmountLowThreshold) done(); }, 200);
+    ch.addEventListener('bufferedamountlow', done);
+  });
+}
+async function pumpXfers() {
+  if (xferBusy) return;
+  xferBusy = true;
+  while (xferQueue.length) {
+    const x = xferQueue.shift();
+    if (!bulkOpen()) { xferState(x, 'Needs the direct link (same Wi-Fi)', 100, 'fail'); continue; }
+    try {
+      const ch = bc;
+      ch.send(JSON.stringify({ t: 'fs', id: x.id, name: x.f.name, size: x.f.size }));
+      for (let off = 0; off < x.f.size; off += CHUNK) {
+        if (ch.bufferedAmount > 1024 * 1024) await drain(ch);
+        if (ch !== bc || ch.readyState !== 'open') throw new Error('lost');
+        ch.send(await x.f.slice(off, off + CHUNK).arrayBuffer());
+        if ((off / CHUNK) % 16 === 0) xferState(x, `${fmtSize(off)} of ${fmtSize(x.f.size)}`, off / x.f.size * 95);
+      }
+      xferState(x, 'Saving…', 97);
+      const result = await new Promise((res, rej) => {
+        xferWait = { id: x.id, res, rej };
+        ch.send(JSON.stringify({ t: 'fe', id: x.id }));
+        setTimeout(() => rej(new Error('timeout')), 120000);
+      });
+      xferState(x, '', 100, 'done');
+      const b = document.createElement('button'); b.textContent = 'Show on laptop';
+      b.onclick = () => send({ t: 'reveal', path: result.path });
+      x.li.children[1].replaceWith(b);
+      x.li.firstChild.textContent = result.name;
+    } catch (e) {
+      xferState(x, e.message === 'lost' ? 'Connection dropped. Try again.' : "Couldn't save it on the laptop", 100, 'fail');
+      try { if (bulkOpen()) bc.send(JSON.stringify({ t: 'fx' })); } catch (err) {}
+    } finally { xferWait = null; }
+  }
+  xferBusy = false;
+}
+
+// ================= screen preview (behind the touchpad) =================
+let previewOn = false, shotPending = false, shotUrl = null, shotTimer = null, shotGuard = null;
+function setPreview(on, quiet) {
+  if (on && !bulkOpen()) {
+    if (!quiet) { const l = $('lat'); l.hidden = false; l.textContent = 'Preview needs the direct link'; }
+    on = false;
+  }
+  previewOn = on;
+  $('prevBtn').setAttribute('aria-pressed', on);
+  $('pad').classList.toggle('previewing', on);
+  $('padShot').hidden = !on;
+  if (on) requestShot();
+  else { clearTimeout(shotTimer); if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = null; } $('padShot').removeAttribute('src'); }
+}
+function requestShot() {
+  if (!previewOn || shotPending || document.hidden || !bulkOpen()) return;
+  shotPending = true;
+  const w = Math.round(Math.min(1280, Math.max(320, $('pad').clientWidth * (devicePixelRatio || 1))));
+  bc.send(JSON.stringify({ t: 'shot', w }));
+  clearTimeout(shotGuard);
+  shotGuard = setTimeout(() => { shotPending = false; requestShot(); }, 3000); // never get stuck waiting
+}
+// The button sits on the touchpad: keep its taps from becoming clicks on the laptop
+for (const ev of ['pointerdown', 'pointerup', 'pointermove']) $('prevBtn').addEventListener(ev, e => e.stopPropagation());
+$('prevBtn').addEventListener('click', e => { e.stopPropagation(); setPreview(!previewOn); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && previewOn) requestShot(); });
+
+onBulk = data => {
+  if (data === null) { // bulk lane opened or closed
+    if (!bulkOpen()) { if (xferWait) xferWait.rej(new Error('lost')); if (previewOn) setPreview(false, true); }
+    return;
+  }
+  if (data instanceof ArrayBuffer) { // a screen frame
+    shotPending = false; clearTimeout(shotGuard);
+    if (!previewOn) return;
+    const url = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
+    const img = $('padShot'), old = shotUrl;
+    img.onload = () => { if (old) URL.revokeObjectURL(old); };
+    img.src = shotUrl = url;
+    clearTimeout(shotTimer); shotTimer = setTimeout(requestShot, 180); // about 4-5 frames a second
+    return;
+  }
+  let m; try { m = JSON.parse(data); } catch (e) { return; }
+  if (m.t === 'fd' && xferWait && m.id === xferWait.id) xferWait.res(m);
+  else if (m.t === 'ferr' && xferWait && m.id === xferWait.id) xferWait.rej(new Error(m.err));
+  else if (m.t === 'shotError') { shotPending = false; clearTimeout(shotTimer); shotTimer = setTimeout(requestShot, 1000); }
+};
 
 // ================= game controller (laptop sees a PS4 DualShock) =================
 const gp = $('gamepad');
