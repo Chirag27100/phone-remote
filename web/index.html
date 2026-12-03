@@ -133,6 +133,13 @@
      the tab bar. (Laptop-size screens use their own layout below.) */
   @media (max-width: 899px), (max-height: 599px) {
     #app { position:fixed; inset:0; height:auto; }
+    /* Home Screen app: iOS's "page height" can be a status bar short of what is
+       shown. There are no browser bars here, so size from the largest viewport
+       height instead (100vh / 100lvh), whichever is taller. */
+    @media (display-mode: standalone) {
+      html, body { min-height:100vh; min-height:100lvh; }
+      #app { bottom:auto; height:max(100%, 100vh); height:max(100%, 100vh, 100lvh); }
+    }
   }
   .rail { display:contents; }
   .top { grid-area:top; display:flex; align-items:center; gap:8px; min-height:40px; }
@@ -1301,7 +1308,7 @@ const sheet = $('sheet');
 function screenInfo() {
   const p = $('vhProbe').children, h = i => Math.round(p[i].getBoundingClientRect().height);
   const s = getComputedStyle(p[4]), a = $('app').getBoundingClientRect(), m = document.querySelector('.modes').getBoundingClientRect();
-  return `Screen info · v4 · ${standalone ? 'home-screen app' : 'browser'} · screen ${screen.width}×${screen.height}`
+  return `Screen info · v5 · ${standalone ? 'home-screen app' : 'browser'} · screen ${screen.width}×${screen.height}`
     + ` · inner ${innerWidth}×${innerHeight} · outer ${outerWidth}×${outerHeight}`
     + ` · visual ${Math.round(visualViewport ? visualViewport.height : 0)} · client ${document.documentElement.clientHeight}`
     + ` · vh ${h(0)} lvh ${h(1)} dvh ${h(2)} svh ${h(3)} · safe top ${parseFloat(s.paddingTop)} bottom ${parseFloat(s.paddingBottom)}`
