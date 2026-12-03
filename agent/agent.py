@@ -44,6 +44,7 @@ from gamepad import Gamepad  # virtual PS4 controller for Game mode (agent/gamep
 import media  # now playing + volume (agent/media.py)
 import screen  # screen preview frames (agent/screen.py)
 import share  # links, clipboard, received files (agent/share.py)
+import power  # lock, sleep, hibernate, sign out, restart, shut down (agent/power.py)
 
 SHARE_COMMANDS = ("open", "clip", "getclip", "np", "art", "setvol", "reveal")
 
@@ -314,6 +315,9 @@ class Agent:
         if t in SHARE_COMMANDS:
             asyncio.ensure_future(self.share_command(msg, reply, via))
             return
+        if t == "power":
+            self.power_command(str(msg.get("a", "")), reply, via)
+            return
         if t in APPS_COMMANDS:
             if t in ("focus", "tab", "closewin", "closetab"):
                 log.info("Command %s via %s", t, via)
@@ -384,6 +388,26 @@ class Agent:
             log.exception("Open-apps command failed")
             result = {"appsError": "Couldn't read the laptop's open apps."}
         reply(result)
+
+    # -- laptop power (lock, sleep, hibernate, sign out, restart, shut down)
+    def power_command(self, action: str, reply, via: str):
+        err = power.check(action)
+        if err:
+            reply({"power": action, "ok": False, "err": err})
+            return
+        log.info("Power: %s (from the phone via %s)", action, via)
+        reply({"power": action, "ok": True})
+
+        def go():  # a moment later, so the reply reaches the phone first
+            try:
+                e = power.run(action)
+                if e:
+                    log.warning("Power %s failed: %s", action, e)
+                    reply({"power": action, "ok": False, "err": e})
+            except Exception:
+                log.exception("Power %s failed", action)
+                reply({"power": action, "ok": False, "err": "Something went wrong on the laptop."})
+        self.loop.call_later(1.0, go)
 
     # -- sharing and media (Share tab, Media tab)
     async def share_command(self, msg: dict, reply, via: str):

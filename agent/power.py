@@ -1,0 +1,84 @@
+"""
+Laptop power actions for the remote: lock, sleep, hibernate, sign out, restart, shut down.
+
+Nothing is forced: apps with unsaved work can still stop a restart, shut down
+or sign out and ask you to save, exactly as when you use the Start menu.
+"""
+
+import ctypes
+import subprocess
+from ctypes import wintypes
+
+user32 = ctypes.WinDLL("user32")
+powrprof = ctypes.WinDLL("powrprof")
+powrprof.SetSuspendState.argtypes = [wintypes.BOOLEAN, wintypes.BOOLEAN, wintypes.BOOLEAN]
+powrprof.SetSuspendState.restype = wintypes.BOOLEAN
+
+HWND_BROADCAST = 0xFFFF
+WM_SYSCOMMAND = 0x0112
+SC_MONITORPOWER = 0xF170
+CREATE_NO_WINDOW = 0x08000000
+
+ACTIONS = ("lock", "sleep", "hibernate", "logoff", "restart", "shutdown")
+
+
+def _powercfg_states() -> str:
+    try:
+        return subprocess.run(["powercfg", "/a"], capture_output=True, text=True, timeout=5,
+                              creationflags=CREATE_NO_WINDOW).stdout
+    except Exception:
+        return ""
+
+
+def _available_part(text: str) -> str:
+    # powercfg /a lists what is available first, then "...not available..."
+    return text.split("not available")[0]
+
+
+def modern_standby() -> bool:
+    return "S0 Low Power Idle" in _available_part(_powercfg_states())
+
+
+def hibernate_available() -> bool:
+    return "Hibernate" in _available_part(_powercfg_states())
+
+
+def _shutdown(*args):
+    subprocess.Popen(["shutdown", *args], creationflags=CREATE_NO_WINDOW)
+
+
+def run(action: str):
+    """Do it now. Returns None, or a short reason it can't be done."""
+    if action == "lock":
+        user32.LockWorkStation()
+    elif action == "sleep":
+        if modern_standby():
+            # Modern Standby laptops: the classic sleep call can hibernate instead.
+            # Turning the screen off is what the power button does; Windows then
+            # drops into standby by itself.
+            user32.PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2)
+        elif not powrprof.SetSuspendState(False, False, False):
+            return "This laptop didn't accept sleep."
+    elif action == "hibernate":
+        if not hibernate_available():
+            return "Hibernate is turned off on this laptop."
+        if not powrprof.SetSuspendState(True, False, False):
+            return "This laptop didn't accept hibernate."
+    elif action == "logoff":
+        _shutdown("/l")
+    elif action == "restart":
+        _shutdown("/r", "/t", "0")
+    elif action == "shutdown":
+        _shutdown("/s", "/t", "0")
+    else:
+        return "Unknown action."
+    return None
+
+
+def check(action: str):
+    """Before replying 'doing it': a reason it can't be done, or None."""
+    if action not in ACTIONS:
+        return "Unknown action."
+    if action == "hibernate" and not hibernate_available():
+        return "Hibernate is turned off on this laptop."
+    return None

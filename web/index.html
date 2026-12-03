@@ -272,6 +272,15 @@
   .clip-box { display:grid; gap:10px; }
   .clip-box p { margin:0; padding:10px 12px; border-radius:var(--r-sm); background:var(--bg); box-shadow:inset 0 0 0 1px var(--line);
     max-height:140px; overflow:auto; white-space:pre-wrap; word-break:break-word; font-size:14px; -webkit-user-select:text; user-select:text; }
+  .pw-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
+  .pw { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; min-height:92px; padding:10px 6px;
+    border:0; border-radius:var(--r-md); background:var(--surface); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line);
+    font:inherit; font-size:14px; font-weight:600; cursor:pointer; text-align:center; }
+  .pw .ic { width:26px; height:26px; color:var(--muted); }
+  .pw.danger .ic { color:var(--bad); }
+  .pw.armed { background:var(--bad); color:#fff; box-shadow:none; }
+  .pw.armed .ic { color:#fff; }
+  .pw:disabled { opacity:.5; }
   .xfers { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
   .xfers li { display:grid; grid-template-columns:1fr auto; gap:4px 10px; align-items:center; font-size:14px; }
   .xfers li span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -380,13 +389,13 @@
     #app { grid-template-columns:auto 1fr; grid-template-rows:1fr; grid-template-areas:"rail stage"; gap:12px;
       padding-top:calc(env(safe-area-inset-top) + 8px); padding-bottom:calc(env(safe-area-inset-bottom) + 8px); }
     .rail { grid-area:rail; display:flex; flex-direction:column; gap:8px; width:84px; min-height:0; }
-    .top { flex-direction:column; gap:6px; min-height:0; }
+    .top { flex-direction:row; flex-wrap:wrap; justify-content:center; gap:4px 2px; min-height:0; }
     .top .spacer { display:none; }
     .conn { width:100%; justify-content:center; padding:0 8px; font-size:12px; }
     .conn #status { display:none; }
     .conn .dot { width:10px; height:10px; }
     .modes { grid-template-columns:1fr; grid-template-rows:repeat(6, 1fr); flex:1; }
-    .modes button { height:auto; min-height:44px; }
+    .modes button { height:auto; min-height:40px; }
     .modes .thumb { width:calc(100% - 8px); height:calc((100% - 8px) / 6); }
 
     .m-pad { grid-template-columns:1fr 50px 112px; grid-template-rows:1fr 1fr; grid-template-areas:"pad strip l" "pad strip r"; }
@@ -423,15 +432,15 @@
       grid-template-columns:220px 1fr; grid-template-rows:1fr; grid-template-areas:"rail stage"; gap:24px; }
 
     /* sidebar: name, connection, modes as a list, theme + settings at the bottom */
-    .rail { grid-area:rail; display:grid; grid-template-columns:1fr auto auto; align-content:start; gap:10px;
-      grid-template-rows:auto auto auto 1fr auto; grid-template-areas:"brand brand brand" "conn conn conn" "modes modes modes" "fill fill fill" ". theme set";
+    .rail { grid-area:rail; display:grid; grid-template-columns:1fr auto auto auto; align-content:start; gap:10px;
+      grid-template-rows:auto auto auto 1fr auto; grid-template-areas:"brand brand brand brand" "conn conn conn conn" "modes modes modes modes" "fill fill fill fill" ". theme pwr set";
       background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); border-radius:var(--r-lg); padding:16px; min-height:0; }
     .brand { grid-area:brand; display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; padding:2px 4px 6px; }
     .brand img { width:28px; height:28px; border-radius:7px; }
     .top { display:contents; }
     .conn { grid-area:conn; justify-content:flex-start; }
     .top .spacer { grid-area:fill; }
-    #themeBtn { grid-area:theme; } #settingsBtn { grid-area:set; }
+    #themeBtn { grid-area:theme; } #settingsBtn { grid-area:set; } #powerBtn { grid-area:pwr; }
     .iconbtn:hover { background:var(--raised); color:var(--ink); }
     .modes { grid-area:modes; grid-template-columns:1fr; grid-template-rows:repeat(6, 46px); background:var(--raised); margin-top:6px; }
     .modes button { flex-direction:row; justify-content:flex-start; gap:12px; height:46px; padding:0 14px; font-size:14.5px; }
@@ -544,6 +553,10 @@
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.4 6.4a8 8 0 1 0 11.2 0"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-hibernate" viewBox="0 0 24 24"><path d="M12 2v20M4 7l16 10M20 7 4 17"/><path d="m9 4 3 2 3-2M9 20l3-2 3 2"/></symbol>
+  <symbol id="i-logoff" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M8 11H6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-2"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
@@ -611,6 +624,7 @@
       </button>
       <div class="spacer"></div>
       <button class="iconbtn" id="themeBtn" aria-label="Switch to dark theme"><svg class="ic"><use href="#i-moon"/></svg></button>
+      <button class="iconbtn" id="powerBtn" aria-label="Laptop power"><svg class="ic"><use href="#i-power"/></svg></button>
       <button class="iconbtn" id="settingsBtn" aria-label="Settings"><svg class="ic"><use href="#i-sliders"/></svg></button>
     </div>
 
@@ -800,6 +814,25 @@
 </aside>
 
 <!-- ================= settings ================= -->
+<dialog class="sheet" id="powerSheet" aria-labelledby="powerTitle">
+  <div class="sheet-head">
+    <h2 id="powerTitle">Laptop power</h2>
+    <button class="iconbtn" id="powerClose" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="sheet-body">
+    <div class="pw-grid">
+      <button class="pw" data-pw="lock" data-verb="Locking"><svg class="ic"><use href="#i-lock"/></svg><span>Lock</span></button>
+      <button class="pw" data-pw="sleep" data-verb="Putting it to sleep"><svg class="ic"><use href="#i-moon"/></svg><span>Sleep</span></button>
+      <button class="pw" data-pw="hibernate" data-verb="Hibernating"><svg class="ic"><use href="#i-hibernate"/></svg><span>Hibernate</span></button>
+      <button class="pw" data-pw="logoff" data-verb="Signing out"><svg class="ic"><use href="#i-logoff"/></svg><span>Sign out</span></button>
+      <button class="pw" data-pw="restart" data-verb="Restarting"><svg class="ic"><use href="#i-refresh"/></svg><span>Restart</span></button>
+      <button class="pw danger" data-pw="shutdown" data-verb="Shutting down"><svg class="ic"><use href="#i-power"/></svg><span>Shut down</span></button>
+    </div>
+    <div class="msg" id="powerNote" role="status">Tap twice to confirm. Apps with unsaved work still ask before closing.</div>
+    <p class="sh-hint">After Sleep, Hibernate or Shut down, the remote can't wake the laptop. Press its power button.</p>
+  </div>
+</dialog>
+
 <dialog class="sheet" id="sheet" aria-labelledby="sheetTitle">
   <div class="sheet-head">
     <h2 id="sheetTitle">Settings</h2>
@@ -1152,6 +1185,7 @@ function fromLaptop(m) {
   if (m.wins || m.icon !== undefined || m.focused !== undefined || m.tabbed !== undefined || m.closed !== undefined || m.appsError) onApps(m);
   if (m.np !== undefined || m.vol !== undefined || m.artid !== undefined || m.opened !== undefined || m.clipped !== undefined
       || m.clip !== undefined || m.revealed !== undefined || m.shareError) onShare(m);
+  if (m.power !== undefined) onPower(m);
   if (m.pong && pings[m.pong]) {
     rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
     clockOffset = Math.round(m.ts - (Date.now() - rtt / 2)); // laptop clock minus ours
@@ -1234,6 +1268,45 @@ $('settingsBtn').addEventListener('click', openSheet);
 $('conn').addEventListener('click', openSheet);
 $('sheetClose').addEventListener('click', () => sheet.close());
 sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); }); // tap outside closes
+
+// ---- laptop power: lock, sleep, hibernate, sign out, restart, shut down ----
+const powerSheet = $('powerSheet');
+let pwArmed = null, pwTimer = null;
+const powerNote = (text, cls = '') => { const n = $('powerNote'); n.textContent = text; n.className = 'msg ' + cls; };
+function pwDisarm() {
+  clearTimeout(pwTimer);
+  if (pwArmed) { pwArmed.classList.remove('armed'); pwArmed.lastChild.textContent = pwArmed.dataset.label; }
+  pwArmed = null;
+}
+$$('.pw').forEach(b => { b.dataset.label = b.lastChild.textContent; });
+$('powerBtn').addEventListener('click', () => {
+  pwDisarm(); powerNote('Tap twice to confirm. Apps with unsaved work still ask before closing.');
+  if (powerSheet.showModal) powerSheet.showModal(); else powerSheet.setAttribute('open', '');
+});
+$('powerClose').addEventListener('click', () => powerSheet.close());
+powerSheet.addEventListener('click', e => { if (e.target === powerSheet) powerSheet.close(); });
+powerSheet.addEventListener('close', pwDisarm);
+$$('.pw').forEach(b => b.addEventListener('click', () => {
+  if (!(isDirect() || (relayUp && agentOnline))) { powerNote('Not connected to the laptop right now.', 'bad'); return; }
+  const a = b.dataset.pw;
+  // Everything but Lock needs a second tap within 3 seconds
+  if (a !== 'lock' && pwArmed !== b) {
+    pwDisarm();
+    pwArmed = b; b.classList.add('armed'); b.lastChild.textContent = 'Tap again';
+    powerNote(`Tap ${b.dataset.label} again to confirm.`);
+    pwTimer = setTimeout(() => { pwDisarm(); powerNote('Tap twice to confirm. Apps with unsaved work still ask before closing.'); }, 3000);
+    return;
+  }
+  pwDisarm();
+  send({ t: 'power', a });
+  powerNote(`${b.dataset.verb}…`);
+}));
+function onPower(m) {
+  const b = document.querySelector(`.pw[data-pw="${m.power}"]`);
+  if (!m.ok) { powerNote(m.err || "The laptop couldn't do that.", 'bad'); return; }
+  powerNote(m.power === 'lock' ? 'Laptop locked.' : `${b ? b.dataset.verb : 'Done'}. The remote will disconnect.`, 'ok');
+  if (m.power === 'lock') setTimeout(() => powerSheet.open && powerSheet.close(), 1200);
+}
 
 try {
   const qr = qrcode(0, 'M'); qr.addData(link); qr.make();
