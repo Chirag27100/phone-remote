@@ -1,28 +1,44 @@
 # Phone Remote
 
-Control your Windows laptop's mouse, media keys and keyboard from your phone or another computer. It works over any network: Wi-Fi, mobile data or a different building.
+Control your Windows laptop from your phone (or another computer): touchpad, keys and typing,
+media with "now playing", open apps and browser tabs, links and files, a PS4/Xbox game
+controller, and power options. It works over any network: Wi-Fi, mobile data or a different building.
 
-- **Web app** (`web/`): a static page hosted on Netlify. It has a touchpad, mouse buttons, media controls, arrow keys and a text box.
-- **Agent** (`agent/agent.py`): a small Python program that runs hidden on the laptop and starts when you sign in. It runs no server. It connects *out* to a public MQTT relay (`broker.emqx.io`) and waits for commands.
-- **Installable app (PWA)**: install it on iPhone (Share → Add to Home Screen), Android, or a laptop (the Install button in Chrome or Edge).
+- **Web app** (`web/`): a static page hosted on Netlify, installable as an app (PWA) on iPhone
+  (Share → Add to Home Screen), Android, or a laptop (Install in Chrome or Edge).
+- **Agent** (`agent/`): a small Python program that runs hidden on the laptop and starts when you
+  sign in. It runs no server. It connects *out* to a public MQTT relay (`broker.emqx.io`) and waits for commands.
 
 ```
             ┌──────── direct WebRTC link (same Wi-Fi: ~2–30 ms) ────────┐
-phone app ──┤                                                           ├──▶ laptop agent ──▶ mouse / keyboard
+phone app ──┤                                                           ├──▶ laptop agent ──▶ mouse / keyboard / …
             └── wss ──▶ MQTT relay ◀── tls ──  (setup + fallback, ~500 ms) ┘
       relay messages are AES-256-GCM end-to-end encrypted; the direct link is DTLS-encrypted
 ```
 
-The relay introduces the two devices, then they switch to a direct peer-to-peer link. If no direct path exists, for example on a strict network, commands keep going through the relay. The status line shows which one is in use: **Connected directly** or **Connected via internet (slower)**.
+The relay introduces the two devices, then they switch to a direct peer-to-peer link. If no direct
+path exists, commands keep going through the relay. The status pill shows **Direct** or **Internet**.
+File transfer, screen preview and the game controller need the direct link.
+
+## What's in the app
+
+| Tab | What it does |
+|---|---|
+| **Touchpad** | Touchpad with speed boost, scroll strip, left/right click. **Keys** opens Esc, Tab, Switch app, Desktop, arrows, Enter and a typing box. **Screen** shows a live preview of the laptop screen. |
+| **Media** | Play/pause, next/previous, seek, fullscreen; now playing (title, artist, artwork) and the real volume level. |
+| **Apps** | Open windows and browser tabs: tap to switch, × to close. |
+| **Share** | Open a link on the laptop, copy text either way, send photos and files to Downloads › Phone Remote. |
+| **Game** | Phone becomes a virtual PS4 or Xbox 360 controller (needs the free ViGEmBus driver). |
+| ⏻ (top bar) | Lock, Sleep, Hibernate, Sign out, Restart, Shut down. |
 
 ## Set up (Windows laptop)
 
 1. Install Python 3 from <https://www.python.org/downloads/>. Tick **Add python.exe to PATH**.
 2. Download this repo (Code → Download ZIP), unzip it, and double-click **`install.bat`**.
-3. Your browser opens your private link with a QR code. Scan it with your phone.
-   On iPhone, tap **Share → Add to Home Screen**. On Android, tap **⋮ → Add to Home screen**.
+   It also offers to install the ViGEmBus controller driver (only needed for the Game tab).
+3. Your browser opens your private link with a QR code. In the app on your phone, tap **Scan QR code**.
 
-That's it. The agent now starts by itself each time you sign in.
+The agent now starts by itself each time you sign in. Run `install.bat` again to update it.
 
 | File | What it does |
 |---|---|
@@ -34,16 +50,16 @@ That's it. The agent now starts by itself each time you sign in.
 ## Security
 
 - Your link looks like `https://…netlify.app/#<channel>.<key>`. The part after `#` never leaves the browser, so Netlify never sees it.
-- Each command is encrypted and authenticated with AES-256-GCM using that key. Commands older than 20 seconds, and repeats of a command already received, are rejected.
+- Each relay command is encrypted and authenticated with AES-256-GCM using that key. Commands older than 2 minutes, and repeats of a command already received, are rejected.
+- Only http/https links can be opened on the laptop, and received files can only be saved inside Downloads › Phone Remote.
 - Anyone who has your link can control your laptop. Treat it like a password, and use `pair.bat --new-key` if it leaks.
 
 ## Notes
 
-- The first time the direct link starts, Windows may ask whether Python can use the network. Allow it on **Private networks**.
+- The first time the direct link starts, Windows may ask whether Python can use the network. Allow it.
 - `cryptography` is pinned below 46 because aiortc's DTLS handshake hangs on OpenSSL 4. Without the pin, the direct link never opens.
-- Text you send is typed into whichever laptop window has focus. The remote shows which window that was.
+- Typed text goes into whichever laptop window has focus. The remote shows which window that was.
 - Logs are in `%LOCALAPPDATA%\PhoneRemote\agent.log`.
-- `legacy-lan/` holds the original version, which only works on the same Wi-Fi.
 
 ## Develop
 

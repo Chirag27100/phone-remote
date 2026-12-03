@@ -4,5 +4,4 @@ __pycache__/
 *.pyc
 .netlify/
 .claude/
-remote_token.txt
 config.json

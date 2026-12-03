@@ -1,7 +1,7 @@
 // Phone Remote service worker: makes the app installable and lets it open
 // instantly (and offline). The page itself is fetched fresh when online so
 // updates arrive on the next launch; libraries and icons come from the cache.
-const CACHE = 'phone-remote-v5';
+const CACHE = 'phone-remote-v6';
 const SHELL = [
   '/',
   '/manifest.webmanifest',

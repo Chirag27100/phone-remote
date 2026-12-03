@@ -5,10 +5,8 @@ uiautomation>=2.0  # reads browser tabs for the Apps panel
 vgamepad>=0.1  # virtual PS4 controller for Game mode (its install offers the ViGEmBus driver)
 pillow>=10  # screen preview frames, artwork
 pycaw>=20240210  # speaker volume for the Media tab
-winrt-runtime>=2.0  # "now playing" from Windows' media sessions
-winrt-Windows.Media.Control>=2.0
-winrt-Windows.Foundation>=2.0
-winrt-Windows.Storage.Streams>=2.0
+winrt-Windows.Media.Control>=2.0  # "now playing" from Windows' media sessions (brings winrt-runtime)
+winrt-Windows.Storage.Streams>=2.0  # reads the artwork; imported directly by media.py
 # aiortc's DTLS handshake hangs with OpenSSL 4 (bundled from cryptography 46 on),
 # which silently breaks the direct link. Stay on the OpenSSL 3 line.
 cryptography>=44,<46
