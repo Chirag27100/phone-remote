@@ -43,7 +43,7 @@ import screen  # screen preview frames (agent/screen.py)
 import share  # links, clipboard, received files (agent/share.py)
 import power  # lock, sleep, hibernate, sign out, restart, shut down (agent/power.py)
 
-SHARE_COMMANDS = ("open", "clip", "getclip", "np", "art", "setvol", "reveal")
+SHARE_COMMANDS = ("open", "clip", "getclip", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status")
 
 APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
 
@@ -486,6 +486,14 @@ class Agent:
         except Exception:
             log.exception("Sleep timer %s failed", action)
 
+    def _mixer_out(self, apps: list) -> list:
+        """Remember each app's program file (for its icon) and don't send paths to the phone."""
+        for a in apps:
+            path = a.pop("path", "")
+            if path:
+                self.exe_paths[a["exe"]] = path
+        return apps
+
     # -- sharing and media (Share tab, Media tab)
     async def share_command(self, msg: dict, reply, via: str):
         t = msg["t"]
@@ -515,6 +523,20 @@ class Agent:
                 reply(await run(media.set_volume, float(msg.get("v", 0))))
             elif t == "reveal":
                 reply({"revealed": share.reveal(str(msg.get("path", "")))})
+            elif t == "mixer":  # per-app volumes
+                reply({"mixer": self._mixer_out(await run(media.mixer))})
+            elif t == "appvol":
+                vol = msg.get("v")
+                muted = msg.get("muted")
+                reply({"mixer": self._mixer_out(await run(media.set_app_volume, str(msg.get("exe", "")),
+                                          None if vol is None else float(vol), None if muted is None else bool(muted)))})
+            elif t == "seek":
+                ok = await asyncio.wait_for(media.seek(float(msg.get("pos", 0))), 3)
+                reply({"seeked": ok})
+                self.last_sent.pop("np", None)
+                self.kick("np")  # show the new position right away
+            elif t == "status":
+                reply({"stat": await run(power.laptop_status)})
         except Exception:
             log.exception("Share/media command %s failed", t)
             reply({"shareError": t})
@@ -577,6 +599,10 @@ class Agent:
                     if m.get("fresh"):
                         framer.last_sig = None  # the phone shows nothing yet: always send one
                     asyncio.ensure_future(shot(int(m.get("w", 720)), float(m.get("z", 1))))
+                elif t == "point":  # tapped on the screen preview: put the cursor there
+                    mover.flush()
+                    fx, fy, click = float(m.get("x", 0)), float(m.get("y", 0)), bool(m.get("click"))
+                    self.loop.run_in_executor(self.screen_pool, framer.point, fx, fy, click)
             except Exception as e:
                 log.exception("File receive failed")
                 rx.abort()

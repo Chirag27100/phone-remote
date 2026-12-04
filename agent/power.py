@@ -75,6 +75,28 @@ def run(action: str):
     return None
 
 
+_cpu_primed = False
+
+
+def laptop_status() -> dict:
+    """Battery, CPU and memory, for the status card in Settings."""
+    import psutil
+    global _cpu_primed
+    if not _cpu_primed:  # the first reading has nothing to compare with and is always 0
+        psutil.cpu_percent(0.3)
+        _cpu_primed = True
+    b = psutil.sensors_battery()
+    vm = psutil.virtual_memory()
+    left = b.secsleft if b and isinstance(b.secsleft, int) and b.secsleft > 0 else None
+    return {
+        "battery": round(b.percent) if b else None,
+        "plugged": bool(b.power_plugged) if b else None,
+        "minsLeft": round(left / 60) if left else None,
+        "cpu": round(psutil.cpu_percent(None)),  # since the last call (the Settings card asks every 3 s)
+        "ramUsed": round(vm.used / 2**30, 1), "ramTotal": round(vm.total / 2**30, 1), "ramPct": round(vm.percent),
+    }
+
+
 def check(action: str):
     """Before replying 'doing it': a reason it can't be done, or None."""
     if action not in ACTIONS:

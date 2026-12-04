@@ -43,6 +43,7 @@ user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO
 class Framer:
     def __init__(self):
         self.last_sig = None
+        self.last_rect = None  # (left, top, width, height) of the last frame, in real screen pixels
 
     def frame(self, width: int = 720, zoom: float = 1.0):
         """JPEG bytes, or None when nothing changed since the last frame.
@@ -62,6 +63,7 @@ class Framer:
         left = min(max(pt.x - w // 2, m.left), m.right - w)
         top = min(max(pt.y - h // 2, m.top), m.bottom - h)
         r = wintypes.RECT(left, top, left + w, top + h)
+        self.last_rect = (left, top, w, h)  # what the phone is looking at, for tap-to-point
         img = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom), all_screens=True)
         target = max(160, min(int(width), 1280))
         # Fast shrink: a whole-number box reduce first (cheap), then a small bilinear step
@@ -88,6 +90,27 @@ class Framer:
             if out.tell() <= MAX_BYTES:
                 break
         return out.getvalue()
+
+
+    def point(self, fx: float, fy: float, click: bool = False) -> bool:
+        """Put the cursor where the phone tapped on the preview (fx, fy: 0..1 across the
+        last frame), and click there if asked. Runs on the screen thread, which works
+        in real pixels, so this matches the picture on scaled (125 %, 150 %) screens too."""
+        if not self.last_rect:
+            return False
+        _dpi_aware()
+        left, top, w, h = self.last_rect
+        x = left + round(min(max(fx, 0.0), 1.0) * (w - 1))
+        y = top + round(min(max(fy, 0.0), 1.0) * (h - 1))
+        user32.SetCursorPos(x, y)
+        if click:
+            from pointer import INPUT, MOUSEINPUT
+            for flag in (0x0002, 0x0004):  # left button down, up
+                inp = INPUT(type=0)
+                inp.u.mi = MOUSEINPUT(0, 0, 0, flag, 0, 0)
+                user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+        self.last_sig = None  # the cursor moved: send the next frame
+        return True
 
 
 def frame(width: int = 720, zoom: float = 1.0) -> bytes:

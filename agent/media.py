@@ -140,6 +140,55 @@ class MediaWatcher:
         self.session_tokens = []
 
 
+async def seek(seconds: float) -> bool:
+    """Jump the playing app to a position (apps that support it: YouTube, Spotify...)."""
+    from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
+    s = (await Manager.request_async()).get_current_session()
+    if s is None:
+        return False
+    return bool(await s.try_change_playback_position_async(int(max(0.0, seconds) * 10_000_000)))  # 100 ns ticks
+
+
+# ---------------------------------------------------------------- per-app volume (mixer)
+def _sessions():
+    from pycaw.pycaw import AudioUtilities
+    for s in AudioUtilities.GetAllSessions():
+        p = s.Process
+        if p is None:
+            yield "system", "System sounds", "", s
+            continue
+        try:
+            yield p.name().lower(), None, p.exe(), s
+        except Exception:
+            continue
+
+
+def mixer() -> list:
+    """Apps that play sound, one entry per app (an app's several audio streams move together)."""
+    import windows
+    apps = {}
+    for exe, label, path, s in _sessions():
+        if exe in apps:
+            continue
+        v = s.SimpleAudioVolume
+        apps[exe] = {"exe": exe, "name": label or (windows.app_name(path) if path else exe),
+                     "path": path, "vol": round(v.GetMasterVolume() * 100), "muted": bool(v.GetMute())}
+    return list(apps.values())
+
+
+def set_app_volume(exe: str, vol=None, muted=None) -> list:
+    for name, _, _, s in _sessions():
+        if name == exe:
+            v = s.SimpleAudioVolume
+            if vol is not None:
+                v.SetMasterVolume(max(0.0, min(1.0, float(vol) / 100)), None)
+                if float(vol) > 0 and v.GetMute():
+                    v.SetMute(0, None)
+            if muted is not None:
+                v.SetMute(1 if muted else 0, None)
+    return mixer()
+
+
 def _endpoint():
     from pycaw.pycaw import AudioUtilities
     return AudioUtilities.GetSpeakers().EndpointVolume

@@ -11,3 +11,4 @@ winrt-Windows.Storage.Streams>=2.0  # reads the artwork; imported directly by me
 # which silently breaks the direct link. Stay on the OpenSSL 3 line.
 cryptography>=44,<46
 pyopenssl>=24.3,<25.2
+psutil>=5.9  # battery, CPU and memory for the laptop status card
