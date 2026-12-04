@@ -1,5 +1,14 @@
 [build]
   publish = "web"
+  # Package the laptop app (agent + install scripts) as web/download/PhoneRemote.zip,
+  # so new users can set up without access to the private repo.
+  command = "python3 tools/build_download.py"
+
+[[headers]]
+  for = "/download/*"
+  [headers.values]
+    Cache-Control = "no-cache"
+    Content-Disposition = "attachment"
 
 [[headers]]
   for = "/*"

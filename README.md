@@ -34,7 +34,9 @@ File transfer, screen preview and the game controller need the direct link.
 ## Set up (Windows laptop)
 
 1. Install Python 3 from <https://www.python.org/downloads/>. Tick **Add python.exe to PATH**.
-2. Download this repo (Code → Download ZIP), unzip it, and double-click **`install.bat`**.
+2. Download **PhoneRemote.zip** from the site (<https://pocket-remote-cg.netlify.app/download/PhoneRemote.zip>,
+   also linked on its setup page), unzip it, and double-click **`install.bat`**. The zip holds only the
+   laptop files; Netlify builds it on every deploy with `tools/build_download.py`.
    It also offers to install the ViGEmBus controller driver (only needed for the Game tab).
 3. Your browser opens your private link with a QR code. In the app on your phone, tap **Scan QR code**.
 
