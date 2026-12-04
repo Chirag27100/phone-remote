@@ -64,6 +64,49 @@ def set_clipboard(text: str) -> bool:
         user32.CloseClipboard()
 
 
+CF_DIB = 8
+user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+user32.RegisterClipboardFormatW.restype = wintypes.UINT
+
+
+def _global(data: bytes):
+    h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+    if h:
+        ctypes.memmove(kernel32.GlobalLock(h), data, len(data))
+        kernel32.GlobalUnlock(h)
+    return h
+
+
+def set_clipboard_image(data: bytes) -> bool:
+    """Put a picture (PNG/JPEG/GIF/WebP/BMP bytes) on the clipboard, ready for Ctrl+V.
+    Stored twice: as a standard bitmap (every app) and as PNG (keeps transparency in
+    apps that read it, like browsers, Office and chat apps)."""
+    import io
+    from PIL import Image
+    img = Image.open(io.BytesIO(data))
+    img.load()
+    rgb = img.convert("RGB")
+    bmp = io.BytesIO()
+    rgb.save(bmp, "BMP")
+    dib = bmp.getvalue()[14:]  # a DIB is a .bmp file without its 14-byte file header
+    png = io.BytesIO()
+    (img if img.mode in ("RGB", "RGBA", "L", "LA", "P") else rgb).save(png, "PNG")
+    if not _open_clipboard():
+        return False
+    try:
+        user32.EmptyClipboard()
+        ok = False
+        for fmt, blob in ((CF_DIB, dib), (user32.RegisterClipboardFormatW("PNG"), png.getvalue())):
+            h = _global(blob)
+            if h and user32.SetClipboardData(fmt, h):
+                ok = True
+            elif h:
+                kernel32.GlobalFree(h)
+        return ok
+    finally:
+        user32.CloseClipboard()
+
+
 def get_clipboard() -> str:
     if not _open_clipboard():
         return ""
@@ -145,13 +188,15 @@ class Receiver:
         self.log = log
         self.cur = None  # dict(id, path, tmp, fh, size, got)
 
-    def start(self, fid: str, name: str, size: int):
+    def start(self, fid: str, name: str, size: int, clip: bool = False):
+        """clip=True: an image for the clipboard, kept in the temp folder, not Downloads."""
         self.abort()
-        DOWNLOADS.mkdir(parents=True, exist_ok=True)
-        path = unique_path(DOWNLOADS, safe_name(name))
+        folder = Path(os.environ.get("TEMP", Path.home())) / "PhoneRemote" if clip else DOWNLOADS
+        folder.mkdir(parents=True, exist_ok=True)
+        path = unique_path(folder, safe_name(name))
         tmp = path.with_name(path.name + ".part")
-        self.cur = {"id": fid, "path": path, "tmp": tmp, "fh": open(tmp, "wb"), "size": int(size), "got": 0}
-        self.log.info("Receiving %s (%.1f MB)", path.name, size / 1e6)
+        self.cur = {"id": fid, "path": path, "tmp": tmp, "fh": open(tmp, "wb"), "size": int(size), "got": 0, "clip": clip}
+        self.log.info("Receiving %s%s (%.1f MB)", "a clipboard image " if clip else "", path.name, size / 1e6)
 
     def chunk(self, data: bytes) -> int:
         c = self.cur

@@ -551,11 +551,25 @@ class Agent:
             t = m.get("t")
             try:
                 if t == "fs":
-                    rx.start(str(m["id"]), str(m.get("name", "file")), int(m.get("size", 0)))
+                    clip = bool(m.get("clip"))
+                    if clip and int(m.get("size", 0)) > 50_000_000:
+                        raise ValueError("That image is too big for the clipboard (over 50 MB).")
+                    rx.start(str(m["id"]), str(m.get("name", "image" if clip else "file")), int(m.get("size", 0)), clip)
                     send({"t": "fok", "id": m["id"]})
                 elif t == "fe":
+                    clip = bool(rx.cur and rx.cur.get("clip"))
                     path = rx.finish(str(m["id"]))
-                    if path:
+                    if path and clip:  # an image for the clipboard: put it there, don't keep the file
+                        try:
+                            data = path.read_bytes()
+                            ok = share.set_clipboard_image(data)
+                        finally:
+                            path.unlink(missing_ok=True)
+                        if not ok:
+                            raise IOError("Couldn't reach the laptop's clipboard.")
+                        log.info("Put an image on the clipboard (%d KB)", len(data) // 1024)
+                        send({"t": "fd", "id": m["id"], "clipped": True})
+                    elif path:
                         send({"t": "fd", "id": m["id"], "name": path.name, "path": str(path)})
                 elif t == "fx":
                     rx.abort()

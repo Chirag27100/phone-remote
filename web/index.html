@@ -300,6 +300,9 @@
   .sh-row .btn { flex:1 1 auto; }
   .sh-hint { margin:0; color:var(--muted); font-size:13px; }
   .clip-box { display:grid; gap:10px; }
+  .share-img { position:relative; justify-self:start; max-width:100%; }
+  .share-img img { display:block; max-width:100%; max-height:180px; border-radius:var(--r-sm); box-shadow:inset 0 0 0 1px var(--line); }
+  .share-img .x { position:absolute; top:6px; right:6px; margin:0; background:rgba(0,0,0,.55); color:#fff; }
   .clip-box p { margin:0; padding:10px 12px; border-radius:var(--r-sm); background:var(--bg); box-shadow:inset 0 0 0 1px var(--line);
     max-height:140px; overflow:auto; white-space:pre-wrap; word-break:break-word; font-size:14px; -webkit-user-select:text; user-select:text; }
   .pw-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
@@ -759,12 +762,18 @@
     <section class="mode m-share" data-mode="share" hidden>
       <div class="sh-card">
         <h3>Send to laptop</h3>
-        <textarea id="shareText" rows="3" placeholder="Paste a link or type some text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+        <textarea id="shareText" rows="3" placeholder="Paste a link, some text or a copied image" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+        <div class="share-img" id="shareImgBox" hidden>
+          <img id="shareImg" alt="Image to copy to the laptop">
+          <button class="x" id="shareImgClear" aria-label="Remove the image"><svg class="ic"><use href="#i-close"/></svg></button>
+        </div>
         <div class="sh-row">
           <button class="btn quiet" id="sharePaste"><svg class="ic"><use href="#i-paste"/></svg>Paste</button>
           <button class="btn" id="shareOpen"><svg class="ic"><use href="#i-link"/></svg>Open on laptop</button>
           <button class="btn quiet" id="shareCopy"><svg class="ic"><use href="#i-copy"/></svg>Copy to laptop</button>
         </div>
+        <label class="btn quiet"><svg class="ic"><use href="#i-file"/></svg>Choose a photo or screenshot
+          <input type="file" id="shareImgPick" accept="image/*" hidden></label>
         <div class="msg" id="shareNote" role="status"></div>
       </div>
       <div class="sh-card">
@@ -1113,7 +1122,7 @@ let onTyped = () => {}, onApps = () => {}, onShare = () => {}, onBulk = () => {}
 let clockOffset = 0, relaySince = 0, lastOnlineTs = 0;
 
 // ---- direct link (WebRTC data channel), set up through the encrypted relay ----
-let pc = null, dc = null, directId = null, directTimer = null;
+let pc = null, dc = null, directId = null, directTimer = null, directStarted = 0;
 const isDirect = () => dc && dc.readyState === 'open';
 // Fast lane: a second channel for pointer movement that never waits for or resends
 // lost packets. Each message carries running totals, so the next one covers a lost one.
@@ -1131,6 +1140,8 @@ function closeDirect() {
 }
 async function startDirect() {
   if (!relayUp || isDirect() || document.hidden || !window.RTCPeerConnection) return;
+  if (pc && ['new', 'connecting'].includes(pc.connectionState) && Date.now() - directStarted < 6000) return; // one attempt at a time
+  directStarted = Date.now();
   closeDirect();
   const id = directId = Math.random().toString(36).slice(2, 12);
   const conn = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
@@ -1142,7 +1153,7 @@ async function startDirect() {
     for (const topic of ['apps', 'np']) if (subAck[topic]) sendRelay({ t: 'sub', topic, on: false });
     subscribeTabs();
   };
-  ch.onclose = () => { if (dc === ch) { render(); retryDirect(3000); } };
+  ch.onclose = () => { if (dc === ch) { render(); retryDirect(document.hidden ? 3000 : 300); } }; // reconnect right away
   ch.onmessage = e => { try { fromLaptop(JSON.parse(e.data)); } catch (err) {} };
   const bulk = bc = conn.createDataChannel('bulk', { ordered: true });
   bulk.binaryType = 'arraybuffer';
@@ -1159,8 +1170,19 @@ async function startDirect() {
     else if (m.t === 'ms') { laneStats = m; renderLat(); }
     else if (m.t === 'gp') { gpReady = m.ok ? true : (m.err || 'error'); renderGp(); }
   };
+  // Wi-Fi hiccups make a link "disconnected" for a moment and it usually recovers by
+  // itself, so give it a few seconds before replacing it. "failed" means it's gone.
+  let graceTimer = null;
   conn.onconnectionstatechange = () => {
-    if (pc === conn && ['failed', 'disconnected'].includes(conn.connectionState)) { closeDirect(); render(); retryDirect(5000); }
+    if (pc !== conn) return;
+    const st = conn.connectionState;
+    if (st === 'connected') { clearTimeout(graceTimer); graceTimer = null; render(); }
+    else if (st === 'disconnected' && !graceTimer) {
+      graceTimer = setTimeout(() => {
+        if (pc === conn && conn.connectionState !== 'connected') { closeDirect(); render(); retryDirect(300); }
+      }, 4000);
+      render();
+    } else if (st === 'failed') { clearTimeout(graceTimer); closeDirect(); render(); retryDirect(300); }
   };
   await conn.setLocalDescription(await conn.createOffer());
   // Send the offer once candidates are gathered (or after 2 s, whichever is first)
@@ -1280,7 +1302,11 @@ function connectRelay() {
     keepalive: 30, reconnectPeriod: 1500, connectTimeout: 10000, clean: true,
   });
   const c = client;
-  c.on('connect', () => { if (client !== c) return; relayUp = true; relaySince = Date.now(); c.subscribe(STATUS); render(); ping(); });
+  c.on('connect', () => {
+    if (client !== c) return;
+    relayUp = true; relaySince = Date.now(); c.subscribe(STATUS); render(); ping();
+    if (agentOnline && !isDirect()) startDirect(); // back from the background: rebuild the direct link now
+  });
   c.on('close', () => { if (client !== c) return; relayUp = false; render(); });
   c.on('offline', () => { if (client !== c) return; relayUp = false; render(); });
   c.on('message', async (topic, payload) => {
@@ -1729,14 +1755,43 @@ function sendLink(text) {
   else { send({ t: 'clip', text }); shareNote("That isn't a link, so it went to the laptop's clipboard instead."); }
 }
 $('shareOpen').addEventListener('click', () => sendLink($('shareText').value));
+// An image waiting to go to the laptop's clipboard (pasted, or picked from Photos)
+let shareImage = null;
+function setShareImage(blob) {
+  shareImage = blob;
+  const box = $('shareImgBox'), img = $('shareImg');
+  if (img.src) URL.revokeObjectURL(img.src);
+  box.hidden = !blob;
+  if (blob) { img.src = URL.createObjectURL(blob); shareNote(`Image ready (${fmtSize(blob.size)}). Tap Copy to laptop.`); }
+  else img.removeAttribute('src');
+  $('shareOpen').disabled = !!blob;
+}
+$('shareImgClear').addEventListener('click', () => { setShareImage(null); shareNote(''); });
+$('shareImgPick').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) setShareImage(f); });
 $('shareCopy').addEventListener('click', () => {
+  if (shareImage) {
+    if (!bulkOpen()) { shareNote('Images need the direct link (same Wi-Fi as the laptop).', 'bad'); return; }
+    const f = shareImage instanceof File ? shareImage : new File([shareImage], 'image.' + (shareImage.type.split('/')[1] || 'png'), { type: shareImage.type });
+    queueFile(f, true);
+    shareNote('Copying the image to the laptop…');
+    return;
+  }
   const text = $('shareText').value;
   if (!text.trim()) { shareNote('Paste or type something first.', 'bad'); return; }
   if (!connectedForShare()) return;
   send({ t: 'clip', text }); shareNote('Copying to the laptop…');
 });
 $('sharePaste').addEventListener('click', async () => {
-  try { $('shareText').value = await navigator.clipboard.readText(); shareNote(''); }
+  // A copied image (screenshot, photo) if there is one, else text
+  try {
+    if (navigator.clipboard.read) {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find(t => t.startsWith('image/'));
+        if (type) { setShareImage(await item.getType(type)); return; }
+      }
+    }
+  } catch (e) { /* fall through to text */ }
+  try { setShareImage(null); $('shareText').value = await navigator.clipboard.readText(); shareNote(''); }
   catch (e) { shareNote('Allow pasting, or long-press the box and tap Paste.', 'bad'); $('shareText').focus(); }
 });
 $('clipGet').addEventListener('click', () => { if (connectedForShare()) send({ t: 'getclip' }); });
@@ -1778,16 +1833,18 @@ const CHUNK = 16 * 1024;
 const xferQueue = [];
 let xferBusy = false, xferWait = null;
 const fmtSize = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
-$('fileInput').addEventListener('change', e => {
-  for (const f of e.target.files) {
-    const li = document.createElement('li');
-    li.innerHTML = '<span></span><small>Waiting</small><div class="bar"><i></i></div>';
-    li.firstChild.textContent = f.name;
-    $('xfers').prepend(li);
-    xferQueue.push({ f, li, id: Math.random().toString(36).slice(2, 10) });
-  }
-  e.target.value = '';
+// clip = true: the file is an image for the laptop's clipboard, not for Downloads
+function queueFile(f, clip = false) {
+  const li = document.createElement('li');
+  li.innerHTML = '<span></span><small>Waiting</small><div class="bar"><i></i></div>';
+  li.firstChild.textContent = clip ? 'Image → laptop clipboard' : f.name;
+  $('xfers').prepend(li);
+  xferQueue.push({ f, li, clip, id: Math.random().toString(36).slice(2, 10) });
   pumpXfers();
+}
+$('fileInput').addEventListener('change', e => {
+  for (const f of e.target.files) queueFile(f);
+  e.target.value = '';
 });
 const xferState = (x, text, pct, cls) => {
   x.li.children[1].textContent = text;
@@ -1810,7 +1867,7 @@ async function pumpXfers() {
     if (!bulkOpen()) { xferState(x, 'Needs the direct link (same Wi-Fi)', 100, 'fail'); continue; }
     try {
       const ch = bc;
-      ch.send(JSON.stringify({ t: 'fs', id: x.id, name: x.f.name, size: x.f.size }));
+      ch.send(JSON.stringify({ t: 'fs', id: x.id, name: x.f.name, size: x.f.size, clip: !!x.clip }));
       for (let off = 0; off < x.f.size; off += CHUNK) {
         if (ch.bufferedAmount > 1024 * 1024) await drain(ch);
         if (ch !== bc || ch.readyState !== 'open') throw new Error('lost');
@@ -1824,12 +1881,19 @@ async function pumpXfers() {
         setTimeout(() => rej(new Error('timeout')), 120000);
       });
       xferState(x, '', 100, 'done');
+      if (x.clip) { // image is now on the laptop's clipboard
+        x.li.children[1].textContent = 'Copied';
+        shareNote('Image copied to the laptop. Press Ctrl+V there to paste it.', 'ok');
+        setShareImage(null);
+        continue;
+      }
       const b = document.createElement('button'); b.textContent = 'Show on laptop';
       b.onclick = () => send({ t: 'reveal', path: result.path });
       x.li.children[1].replaceWith(b);
       x.li.firstChild.textContent = result.name;
     } catch (e) {
-      xferState(x, e.message === 'lost' ? 'Connection dropped. Try again.' : "Couldn't save it on the laptop", 100, 'fail');
+      xferState(x, e.message === 'lost' ? 'Connection dropped. Try again.' : (x.clip ? "Couldn't copy it on the laptop" : "Couldn't save it on the laptop"), 100, 'fail');
+      if (x.clip) shareNote(e.message === 'lost' ? 'Connection dropped. Try again.' : (e.message || "Couldn't copy the image."), 'bad');
       try { if (bulkOpen()) bc.send(JSON.stringify({ t: 'fx' })); } catch (err) {}
     } finally { xferWait = null; }
   }
