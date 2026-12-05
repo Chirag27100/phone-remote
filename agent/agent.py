@@ -252,6 +252,9 @@ class Agent:
         self.lanes = {}  # fast-lane id -> pointer.Lane
         self.power_timer = None  # pending sleep-timer call (asyncio TimerHandle)
         self.timer_info = None   # {"a": action, "at": laptop time in ms} while one is set
+        self.keep_awake = power.KeepAwake()
+        self.awake_info = None   # {"at": laptop time in ms} while staying awake
+        self.awake_handle = None  # pending end of it (asyncio TimerHandle)
         # Push updates: phones subscribe to "apps" / "np" while that tab is open,
         # and get a message only when something changed.
         self.subs = {"apps": {}, "np": {}}  # topic -> {phone key: (reply, expires at)}
@@ -380,6 +383,9 @@ class Agent:
             return
         if t == "timer":
             self.timer_command(msg, reply, via)
+            return
+        if t == "awake":
+            self.awake_command(msg, reply, via)
             return
         if t in APPS_COMMANDS:
             if t in ("focus", "tab", "closewin", "closetab"):
@@ -515,6 +521,47 @@ class Agent:
             self.power_timer = self.loop.call_later(minutes * 60, self._timer_fire, action)
             log.info("Sleep timer: %s in %g min (via %s)", action, minutes, via)
         reply({"timer": self.timer_info})
+
+    # -- stay awake: keep Windows from sleeping by itself for some minutes. It runs here on the
+    #    laptop, so the phone can be closed. {t:'awake'} asks, {min} starts, {cancel} stops.
+    AWAKE_MIN, AWAKE_MAX = 1, 1440  # one minute to 24 hours
+    AWAKE_LOW_BATTERY = 20          # unplugged and at or below this percent: stop by itself
+
+    def awake_command(self, msg: dict, reply, via: str):
+        err = None
+        if msg.get("cancel"):
+            self.awake_stop(f"cancelled via {via}")
+        elif msg.get("min") is not None:
+            try:
+                minutes = float(msg["min"])
+            except (TypeError, ValueError):
+                minutes = 0
+            low = power.low_battery(self.AWAKE_LOW_BATTERY)
+            if not self.AWAKE_MIN <= minutes <= self.AWAKE_MAX:
+                err = "Pick between 1 minute and 24 hours."
+            elif low is not None:
+                err = f"Battery is at {low}% and not charging. Plug in first."
+            else:
+                self.awake_stop("restarted")
+                self.keep_awake.start()
+                self.awake_info = {"at": int((time.time() + minutes * 60) * 1000)}
+                self.awake_handle = self.loop.call_later(minutes * 60, self.awake_stop, "time is up")
+                log.info("Stay awake for %g min (via %s)", minutes, via)
+        out = {"awake": self.awake_info}
+        if err:
+            out["err"] = err
+        reply(out)
+
+    def awake_stop(self, why: str, notify: str = ""):
+        if self.awake_handle is not None:
+            self.awake_handle.cancel()
+        was = self.awake_info is not None
+        self.awake_handle = self.awake_info = None
+        self.keep_awake.stop()
+        if was:
+            log.info("Stay awake ended (%s)", why)
+            if notify:
+                self.reply_relay({"awake": None, "awakeNote": notify})
 
     def _timer_fire(self, action: str):
         self.power_timer = self.timer_info = None
@@ -914,6 +961,10 @@ class Agent:
             if n % 5 == 0:
                 self.watch()  # stop watchers once subscriptions expire
             self.check_lock()
+            if n % 20 == 0 and self.awake_info is not None:  # a flat battery is worse than a sleeping laptop
+                low = power.low_battery(self.AWAKE_LOW_BATTERY)
+                if low is not None:
+                    self.awake_stop(f"battery at {low}%", f"Stay awake stopped: battery is at {low}%.")
 
     async def run_async(self):
         self.loop = asyncio.get_running_loop()

@@ -7,6 +7,7 @@ or sign out and ask you to save, exactly as when you use the Start menu.
 
 import ctypes
 import subprocess
+import threading
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32")
@@ -103,4 +104,57 @@ def check(action: str):
         return "Unknown action."
     if action == "hibernate" and not hibernate_available():
         return "Hibernate is turned off on this laptop."
+    return None
+
+
+# ---------------------------------------------------------------- stay awake
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.SetThreadExecutionState.argtypes = [wintypes.DWORD]
+kernel32.SetThreadExecutionState.restype = wintypes.DWORD
+
+
+class KeepAwake:
+    """Stops Windows from going to sleep on its own while you are away. The screen may still
+    turn off and the laptop may lock (the display is not kept on). Closing the lid or pressing
+    Sleep still sleeps it. The request belongs to one thread, so that thread lives until stop()."""
+
+    def __init__(self):
+        self._stop = None
+        self._thread = None
+
+    @property
+    def active(self) -> bool:
+        return self._stop is not None
+
+    def start(self):
+        self.stop()
+        stop = threading.Event()
+
+        def hold():
+            kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+            stop.wait()
+            kernel32.SetThreadExecutionState(ES_CONTINUOUS)  # clears the request
+
+        self._thread = threading.Thread(target=hold, name="keep-awake", daemon=True)
+        self._thread.start()
+        self._stop = stop
+
+    def stop(self):
+        if self._stop is not None:
+            self._stop.set()
+            self._thread.join(2)
+            self._stop = self._thread = None
+
+
+def low_battery(limit: int):
+    """Battery percent if the laptop is on battery at or below `limit` percent, else None."""
+    try:
+        import psutil
+        b = psutil.sensors_battery()
+        if b and not b.power_plugged and b.percent <= limit:
+            return round(b.percent)
+    except Exception:
+        pass
     return None

@@ -22,7 +22,6 @@
 
 <!-- Icon set -->
 <svg class="sprite" width="0" height="0" aria-hidden="true">
-  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
   <symbol id="i-pad" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 15h18M12 15v6"/></symbol>
   <symbol id="i-media" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></symbol>
   <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7.5 14h9"/></symbol>
@@ -362,6 +361,27 @@
       <button class="pw danger" data-pw="shutdown" data-verb="Shutting down"><svg class="ic"><use href="#i-power"/></svg><span>Shut down</span></button>
     </div>
     <div class="msg" id="powerNote" role="status">Tap twice to confirm. Apps with unsaved work still ask before closing.</div>
+    <div class="timer-box">
+      <h3>Stay awake</h3>
+      <div class="timer-set" id="awakeSet">
+        <div class="timer-mins">
+          <button class="btn quiet" data-awake="30">30 min</button>
+          <button class="btn quiet" data-awake="60">1 hour</button>
+          <button class="btn quiet" data-awake="120">2 hours</button>
+          <button class="btn quiet" data-awake="240">4 hours</button>
+        </div>
+        <form class="field" id="awakeForm" autocomplete="off">
+          <input id="awakeMin" type="number" inputmode="numeric" min="1" max="1440" step="1" placeholder="Or type minutes (1 to 1440)" aria-label="Custom number of minutes to stay awake">
+          <button class="btn" type="submit">Start</button>
+        </form>
+        <small class="sh-hint" id="awakeHuman"></small>
+      </div>
+      <div class="timer-on" id="awakeOn" hidden>
+        <div><b id="awakeLeft"></b><small id="awakeAt"></small></div>
+        <button class="btn quiet" id="awakeCancel">Stop</button>
+      </div>
+      <p class="sh-hint">Keeps the laptop from going to sleep by itself, so the remote keeps working. The screen can still turn off and lock. Closing the lid still sleeps it. Stops on its own if the battery drops to 20% unplugged.</p>
+    </div>
     <div class="timer-box">
       <h3>Timer</h3>
       <div class="timer-set" id="timerSet">

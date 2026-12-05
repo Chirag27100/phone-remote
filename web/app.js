@@ -319,6 +319,7 @@ function fromLaptop(m) {
       || m.clip !== undefined || m.revealed !== undefined || m.shareError) onShare(m);
   if (m.power !== undefined) onPower(m);
   if (m.timer !== undefined) onTimer(m);
+  if (m.awake !== undefined) onAwake(m);
   if (m.mixer) renderMixer(m.mixer);
   if (m.stat) renderStatus(m.stat);
   if (m.sub) subAck[m.sub] = m.on ? Date.now() : 0; // the laptop will push this tab's changes
@@ -451,7 +452,7 @@ $$('.pw').forEach(b => { b.dataset.label = b.lastChild.textContent; });
 $('powerBtn').addEventListener('click', () => {
   pwDisarm(); powerNote('Tap twice to confirm. Apps with unsaved work still ask before closing.');
   if (powerSheet.showModal) powerSheet.showModal(); else powerSheet.setAttribute('open', '');
-  if (isDirect() || (relayUp && agentOnline)) send({ t: 'timer' }); // is a timer set?
+  if (isDirect() || (relayUp && agentOnline)) { send({ t: 'timer' }); send({ t: 'awake' }); } // is a timer or stay-awake set?
 });
 $('powerClose').addEventListener('click', () => powerSheet.close());
 powerSheet.addEventListener('click', e => { if (e.target === powerSheet) powerSheet.close(); });
@@ -504,6 +505,43 @@ function onTimer(m) {
   renderTimer();
 }
 
+// ---- stay awake (kept on the laptop; this only shows and changes it) ----
+let awakeAt = 0, awakeTick = null;
+const fmtMins = n => { const h = Math.floor(n / 60), m = n % 60; return h ? `${h} h${m ? ' ' + m + ' min' : ''}` : `${m} min`; };
+function startAwake(min) {
+  if (!(isDirect() || (relayUp && agentOnline))) { powerNote('Not connected to the laptop right now.', 'bad'); return; }
+  if (!Number.isInteger(min) || min < 1 || min > 1440) { powerNote('Pick between 1 minute and 24 hours (1440 minutes).', 'bad'); return; }
+  send({ t: 'awake', min });
+}
+$$('[data-awake]').forEach(b => b.addEventListener('click', () => startAwake(+b.dataset.awake)));
+$('awakeForm').addEventListener('submit', e => { e.preventDefault(); startAwake(Math.round(+$('awakeMin').value)); });
+$('awakeMin').addEventListener('input', () => {
+  const n = Math.round(+$('awakeMin').value);
+  $('awakeHuman').textContent = n >= 1 && n <= 1440 ? `= ${fmtMins(n)}` : '';
+});
+$('awakeCancel').addEventListener('click', () => send({ t: 'awake', cancel: true }));
+function renderAwake() {
+  const on = awakeAt > 0;
+  $('awakeSet').hidden = on; $('awakeOn').hidden = !on;
+  clearInterval(awakeTick); awakeTick = null;
+  if (!on) return;
+  const tick = () => {
+    const left = Math.max(0, awakeAt - (Date.now() + clockOffset)); // the laptop's clock
+    const s = Math.round(left / 1000), h = Math.floor(s / 3600), mm = Math.floor(s % 3600 / 60), ss = s % 60;
+    $('awakeLeft').textContent = `Staying awake · ${h ? h + ':' + String(mm).padStart(2, '0') : mm}:${String(ss).padStart(2, '0')} left`;
+    if (left <= 0) { clearInterval(awakeTick); awakeTick = null; }
+  };
+  $('awakeAt').textContent = `until ${new Date(awakeAt - clockOffset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  tick(); awakeTick = setInterval(tick, 1000);
+}
+function onAwake(m) {
+  awakeAt = m.awake ? m.awake.at : 0;
+  if (m.err) powerNote(m.err, 'bad');
+  else if (m.awakeNote) powerNote(m.awakeNote, 'bad');
+  else if (m.awake) powerNote(`Staying awake for ${fmtMins(Math.max(1, Math.round((awakeAt - (Date.now() + clockOffset)) / 60000)))}.`, 'ok');
+  renderAwake();
+}
+
 function onPower(m) {
   const b = document.querySelector(`.pw[data-pw="${m.power}"]`);
   if (!m.ok) { powerNote(m.err || "The laptop couldn't do that.", 'bad'); return; }
@@ -517,7 +555,7 @@ try {
   $('qrSheet').innerHTML = svg; $('qrAside').innerHTML = svg;
 } catch (e) { $('qrSheet').textContent = $('qrAside').textContent = 'QR code unavailable'; }
 $('copyLink').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(link); $('copyLink').textContent = 'Link copied'; setTimeout(() => $('copyLink').textContent = 'Copy link', 2000); }
+  try { if (!(await copyToDevice(link))) throw 0; $('copyLink').textContent = 'Link copied'; setTimeout(() => $('copyLink').textContent = 'Copy link', 2000); }
   catch (e) { prompt('Copy this link', link); }
 });
 $('scanAgain').addEventListener('click', () => { sheet.close(); openScanner(); });
@@ -918,9 +956,23 @@ $('sharePaste').addEventListener('click', async () => {
 $('clipGet').addEventListener('click', () => { if (connectedForShare()) send({ t: 'getclip' }); });
 let clipValue = '';
 const setLabel = (btn, text) => { btn.lastChild.textContent = text; };
+// Put text on this device's clipboard. Must start inside the tap. The modern API can be refused
+// (page not focused, older browsers); the old copy command, from a hidden box, works in those cases.
+async function copyToDevice(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* try the old way */ }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.className = 'copy-sink';
+  document.body.appendChild(ta);
+  ta.select(); ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  ta.remove();
+  return ok;
+}
 $('clipCopy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(clipValue); setLabel($('clipCopy'), 'Copied'); }
-  catch (e) {
+  if (!clipValue) { setLabel($('clipCopy'), 'Nothing to copy'); setTimeout(() => setLabel($('clipCopy'), 'Copy to phone'), 2000); return; }
+  if (await copyToDevice(clipValue)) setLabel($('clipCopy'), 'Copied to phone');
+  else {  // last resort: select the text so the phone's own Copy button appears
     const r = document.createRange(); r.selectNodeContents($('clipText'));
     const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
     setLabel($('clipCopy'), 'Selected: tap Copy');
