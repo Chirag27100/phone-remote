@@ -29,7 +29,9 @@ $data = Join-Path $env:ProgramData 'PhoneRemote'
 $svc = New-Object -ComObject Schedule.Service
 $svc.Connect()
 $root = $svc.GetFolder('\')
-foreach ($a in $Actions) { try { $root.DeleteTask("PhoneRemote-Fan-$a", 0) } catch {} }
+# The resident helper first (stop it, so the new version is the one that runs)
+try { $root.GetTask('PhoneRemote-Fan-serve').Stop(0) } catch {}
+foreach ($a in @($Actions) + 'serve') { try { $root.DeleteTask("PhoneRemote-Fan-$a", 0) } catch {} }
 
 if ($Remove) {
     Remove-Item -Recurse -Force $prog, $data -ErrorAction SilentlyContinue
@@ -67,6 +69,26 @@ foreach ($a in $Actions) {
     $x.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$prog\fan.ps1`" -Action $a"
     $root.RegisterTaskDefinition("PhoneRemote-Fan-$a", $def, 6, 'SYSTEM', $null, 5, $sddl) | Out-Null
 }
-$root.GetTask('PhoneRemote-Fan-status').Run($null) | Out-Null
+# The resident helper: starts with Windows, waits for the agent's signals (Global\PhoneRemoteFan-*),
+# and is started again within a minute if it ever stops. The one-shot tasks above stay as a fallback.
+$def = $svc.NewTask(0)
+$def.RegistrationInfo.Description = 'Phone Remote: fast fan-mode changes from your phone (waits for the agent to ask).'
+$def.Settings.Hidden = $true
+$def.Settings.AllowDemandStart = $true
+$def.Settings.ExecutionTimeLimit = 'PT0S'   # no time limit
+$def.Settings.DisallowStartIfOnBatteries = $false
+$def.Settings.StopIfGoingOnBatteries = $false
+$def.Settings.MultipleInstances = 2
+$def.Settings.RestartInterval = 'PT1M'
+$def.Settings.RestartCount = 999
+$def.Triggers.Create(8) | Out-Null       # at startup
+$def.Principal.UserId = 'S-1-5-18'
+$def.Principal.LogonType = 5
+$def.Principal.RunLevel = 1
+$x = $def.Actions.Create(0)
+$x.Path = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$x.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$prog\fan.ps1`" -Action serve -UserSid $UserSid"
+$root.RegisterTaskDefinition('PhoneRemote-Fan-serve', $def, 6, 'SYSTEM', $null, 5, $sddl) | Out-Null
+$root.GetTask('PhoneRemote-Fan-serve').Run($null) | Out-Null
 Write-Host 'Fan control is set up.'
 exit 0
