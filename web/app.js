@@ -181,7 +181,7 @@ async function startDirect() {
     if (dc !== ch) return;
     rtt = null; ping(); render();
     // Move push updates from the relay to the direct link
-    for (const topic of ['apps', 'np']) if (subAck[topic]) sendRelay({ t: 'sub', topic, on: false });
+    for (const topic of ['apps', 'np', 'clip']) if (subAck[topic]) sendRelay({ t: 'sub', topic, on: false });
     subscribeTabs();
   };
   ch.onclose = () => { if (dc === ch) { render(); retryDirect(document.hidden ? 3000 : 300); } }; // reconnect right away
@@ -320,6 +320,8 @@ function fromLaptop(m) {
   if (m.power !== undefined) onPower(m);
   if (m.timer !== undefined) onTimer(m);
   if (m.awake !== undefined) onAwake(m);
+  if (m.clipPush !== undefined) onClipPush(m.clipPush);
+  if (m.clipped !== undefined && sendClipPending) { sendClipPending = false; clipBarNote(m.clipped ? 'On the laptop clipboard. Press Ctrl+V there.' : "Couldn't reach the laptop's clipboard. Try again."); }
   if (m.mixer) renderMixer(m.mixer);
   if (m.stat) renderStatus(m.stat);
   if (m.sub) subAck[m.sub] = m.on ? Date.now() : 0; // the laptop will push this tab's changes
@@ -542,6 +544,61 @@ function onAwake(m) {
   renderAwake();
 }
 
+// ---- clipboard sync: laptop copies are pushed here; one tap puts them on this phone ----
+// (Phones only let a page copy or paste on a tap, so this is as automatic as a web app can be.)
+let clipOffer = '', sendClipPending = false, clipNoteTimer = null;
+const clipHash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 + s.charCodeAt(i)) | 0; return s.length + ':' + h; };
+const clipHandled = s => store.set('clip-handled', clipHash(s));   // copied here, sent from here, or dismissed
+const clipIsHandled = s => store.get('clip-handled') === clipHash(s);
+function ago(ms) {
+  const s = Math.round((Date.now() + clockOffset - ms) / 1000);
+  return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : 'a while ago';
+}
+function showClipBar() {
+  const bar = $('clipBar');
+  clearTimeout(clipNoteTimer);
+  if (!clipOffer) { bar.hidden = true; return; }
+  bar.classList.remove('note');
+  $('clipBarText').textContent = clipOffer.replace(/\s+/g, ' ').slice(0, 160);
+  bar.hidden = false;
+}
+function clipBarNote(text) {
+  const bar = $('clipBar');
+  clearTimeout(clipNoteTimer);
+  bar.classList.add('note'); $('clipBarHead').textContent = ''; $('clipBarText').textContent = text; bar.hidden = false;
+  clipNoteTimer = setTimeout(() => { bar.classList.remove('note'); clipOffer ? (setClipHead(), showClipBar()) : (bar.hidden = true); }, 2500);
+}
+let clipAt = 0;
+const setClipHead = () => { $('clipBarHead').textContent = clipAt ? `Copied on the laptop ${ago(clipAt)}` : 'On the laptop clipboard'; };
+function onClipPush(p) {
+  const text = p && p.text ? String(p.text) : '';
+  if (text) { clipValue = text; $('clipText').textContent = text; } // keep the Share tab in step
+  clipOffer = text && !clipIsHandled(text) ? text : '';
+  clipAt = p && p.at ? p.at : 0;
+  setClipHead(); showClipBar();
+}
+$('clipBarCopy').addEventListener('click', async () => {
+  const text = clipOffer;
+  if (!text) return;
+  const ok = await copyToDevice(text);
+  if (ok) { clipHandled(text); clipOffer = ''; clipBarNote('Copied to this phone.'); }
+  else clipBarNote('This browser blocked copying. Use Copy to phone in the Share tab.');
+});
+$('clipBarClose').addEventListener('click', () => { if (clipOffer) clipHandled(clipOffer); clipOffer = ''; showClipBar(); });
+// This phone -> laptop: one tap (and the phone's own Paste prompt)
+$('sendClipBtn').addEventListener('click', async () => {
+  if (!(isDirect() || (relayUp && agentOnline))) { clipBarNote('Not connected to the laptop right now.'); return; }
+  let text = '';
+  try { text = await navigator.clipboard.readText(); }
+  catch (e) { clipBarNote('Pasting was not allowed. Tap Paste when the phone asks.'); return; }
+  if (!text) { clipBarNote('Nothing to send. Pictures go through the Share tab.'); return; }
+  clipHandled(text); // don't offer it back when the laptop reports the new copy
+  if (clipOffer === text) clipOffer = '';
+  sendClipPending = true;
+  send({ t: 'clip', text });
+  clipBarNote('Sending to the laptop…');
+});
+
 function onPower(m) {
   const b = document.querySelector(`.pw[data-pw="${m.power}"]`);
   if (!m.ok) { powerNote(m.err || "The laptop couldn't do that.", 'bad'); return; }
@@ -763,12 +820,12 @@ function requestNp() {
 }
 
 // ---- push updates: while Apps or Media is open, the laptop sends changes itself ----
-const subAck = { apps: 0, np: 0 }; // when the laptop last confirmed each subscription
+const subAck = { apps: 0, np: 0, clip: 0 }; // when the laptop last confirmed each subscription
 const pushing = topic => Date.now() - subAck[topic] < 45000;
 function subscribeTabs() {
   const reach = isDirect() || (relayUp && agentOnline);
-  for (const [topic, tab] of [['apps', 'apps'], ['np', 'media']]) {
-    if (mode === tab && !document.hidden && reach) send({ t: 'sub', topic, on: true });
+  for (const [topic, tab] of [['apps', 'apps'], ['np', 'media'], ['clip', '*']]) { // clip: on every tab
+    if ((mode === tab || tab === '*') && !document.hidden && reach) send({ t: 'sub', topic, on: true });
     else if (subAck[topic]) { if (reach) send({ t: 'sub', topic, on: false }); subAck[topic] = 0; }
   }
 }
@@ -971,7 +1028,7 @@ async function copyToDevice(text) {
 }
 $('clipCopy').addEventListener('click', async () => {
   if (!clipValue) { setLabel($('clipCopy'), 'Nothing to copy'); setTimeout(() => setLabel($('clipCopy'), 'Copy to phone'), 2000); return; }
-  if (await copyToDevice(clipValue)) setLabel($('clipCopy'), 'Copied to phone');
+  if (await copyToDevice(clipValue)) { setLabel($('clipCopy'), 'Copied to phone'); clipHandled(clipValue); }
   else {  // last resort: select the text so the phone's own Copy button appears
     const r = document.createRange(); r.selectNodeContents($('clipText'));
     const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);

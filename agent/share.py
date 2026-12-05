@@ -108,6 +108,44 @@ def set_clipboard_image(data: bytes) -> bool:
         user32.CloseClipboard()
 
 
+user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
+user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+
+
+def clip_seq() -> int:
+    """Changes every time anything is copied. Cheap: doesn't open the clipboard."""
+    return user32.GetClipboardSequenceNumber()
+
+
+def clip_is_private() -> bool:
+    """Password managers (and Windows itself) mark secrets they copy so clipboard tools leave them
+    alone. Those are never sent to the phone automatically."""
+    for name in ("ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"):
+        if user32.IsClipboardFormatAvailable(user32.RegisterClipboardFormatW(name)):
+            return True
+    fmt = user32.RegisterClipboardFormatW("CanIncludeInClipboardHistory")
+    if not user32.IsClipboardFormatAvailable(fmt) or not _open_clipboard():
+        return False
+    try:
+        h = user32.GetClipboardData(fmt)
+        p = kernel32.GlobalLock(h) if h else None
+        if not p:
+            return False
+        try:
+            return ctypes.c_uint32.from_address(p).value == 0  # 0 = "keep out of history"
+        finally:
+            kernel32.GlobalUnlock(h)
+    finally:
+        user32.CloseClipboard()
+
+
+def clipboard_for_phone():
+    """The laptop's clipboard text to offer the phone, or None (empty, a picture or file, or private)."""
+    if clip_is_private():
+        return None
+    return get_clipboard() or None
+
+
 def get_clipboard() -> str:
     if not _open_clipboard():
         return ""

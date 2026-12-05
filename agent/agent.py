@@ -257,7 +257,9 @@ class Agent:
         self.awake_handle = None  # pending end of it (asyncio TimerHandle)
         # Push updates: phones subscribe to "apps" / "np" while that tab is open,
         # and get a message only when something changed.
-        self.subs = {"apps": {}, "np": {}}  # topic -> {phone key: (reply, expires at)}
+        self.subs = {"apps": {}, "np": {}, "clip": {}}  # topic -> {phone key: (reply, expires at)}
+        self.clip_seq = share.clip_seq()  # laptop clipboard version; a new copy changes it
+        self.clip_at = 0                  # laptop time (ms) of the last copy, 0 = before the agent started
         self.last_sent = {}                 # topic -> fingerprint of what was last pushed
         self.kicked = set()                 # topics with a refresh already scheduled
         self.np_last = None                 # (track/state/volume, position, when): to spot seeking
@@ -899,6 +901,12 @@ class Agent:
             if topic == "apps":
                 state = await self.loop.run_in_executor(self.apps_pool, self._apps_work, {"t": "wins"})
                 sig = json.dumps(state, sort_keys=True)
+            elif topic == "clip":  # something was copied on the laptop: offer it to the phone
+                text = await self.loop.run_in_executor(self.apps_pool, share.clipboard_for_phone)
+                state = {"clipPush": {"text": text, "at": self.clip_at} if text else None}
+                sig = f"{self.clip_seq}"
+                if text:
+                    log.info("Offered a laptop copy to the phone (%d characters)", len(text))
             else:
                 try:
                     np = await asyncio.wait_for(media.now_playing(), 3)
@@ -932,6 +940,19 @@ class Agent:
         self.np_last = (base, pos, now)
         return f"{base}|{pos}"
 
+    def check_clip(self):
+        """Ctrl+C on the laptop: push the new text to phones that have the app open."""
+        try:
+            seq = share.clip_seq()
+        except Exception:
+            return
+        if seq == self.clip_seq:
+            return
+        self.clip_seq = seq
+        self.clip_at = int(time.time() * 1000)
+        if self.live("clip"):
+            self.kick("clip")
+
     def check_lock(self):
         """Notice the lock screen coming and going. The phone also learns it from every
         pong (within ~3 s); the retained status below tells a phone that connects later."""
@@ -961,6 +982,7 @@ class Agent:
             if n % 5 == 0:
                 self.watch()  # stop watchers once subscriptions expire
             self.check_lock()
+            self.check_clip()
             if n % 20 == 0 and self.awake_info is not None:  # a flat battery is worse than a sleeping laptop
                 low = power.low_battery(self.AWAKE_LOW_BATTERY)
                 if low is not None:

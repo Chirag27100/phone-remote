@@ -117,6 +117,12 @@
 
 <!-- ================= the remote ================= -->
 <div id="app" hidden>
+  <!-- Laptop copy waiting to go on this phone's clipboard (one tap: phones only allow copying on a tap) -->
+  <div class="clipbar" id="clipBar" hidden role="status" aria-live="polite">
+    <div class="cb-text"><small id="clipBarHead">Copied on the laptop</small><span id="clipBarText"></span></div>
+    <button class="btn" id="clipBarCopy"><svg class="ic"><use href="#i-copy"/></svg>Copy</button>
+    <button class="iconbtn" id="clipBarClose" aria-label="Dismiss"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
   <div class="rail">
     <div class="brand"><img src="/icons/favicon-32.png" alt="">Phone Remote</div>
     <div class="top">
@@ -124,6 +130,7 @@
         <span class="dot" id="dot"></span><span id="status">Connecting</span>
       </button>
       <div class="spacer"></div>
+      <button class="iconbtn" id="sendClipBtn" aria-label="Send this phone's clipboard to the laptop" title="Send clipboard to laptop"><svg class="ic"><use href="#i-paste"/></svg></button>
       <button class="iconbtn" id="themeBtn" aria-label="Switch to dark theme"><svg class="ic"><use href="#i-moon"/></svg></button>
       <button class="iconbtn" id="powerBtn" aria-label="Laptop power"><svg class="ic"><use href="#i-power"/></svg></button>
       <button class="iconbtn" id="settingsBtn" aria-label="Settings"><svg class="ic"><use href="#i-sliders"/></svg></button>
