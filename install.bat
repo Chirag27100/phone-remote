@@ -38,6 +38,21 @@ if errorlevel 1 (
   schtasks /run /tn PhoneRemote >nul
 )
 
+rem ASUS laptops: offer fan-mode control (Whisper / Standard / Performance). Needs one admin prompt.
+powershell -NoProfile -Command "if (Get-CimClass -Namespace root\WMI -ClassName AsusAtkWmi_WMNB -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"
+if not errorlevel 1 (
+  schtasks /query /tn PhoneRemote-Fan-status >nul 2>nul
+  if errorlevel 1 (
+    echo.
+    echo This ASUS laptop's fan mode can be changed from your phone. Windows will ask for admin rights once.
+    choice /c YN /m "Set up fan control"
+    if not errorlevel 2 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0agent\setup-fan.ps1"
+  ) else (
+    rem Already set up: refresh the helper with this version, one admin prompt
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0agent\setup-fan.ps1"
+  )
+)
+
 echo.
 echo Done. The agent now runs in the background, starts by itself when you sign in,
 echo and is restarted within a minute if it ever stops.

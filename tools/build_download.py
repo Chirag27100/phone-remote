@@ -44,6 +44,7 @@ Your link works like a password for this laptop: only share it with your own dev
 def main():
     files = ["install.bat", "pair.bat", "uninstall.bat", "agent/requirements.txt"]
     files += sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "agent").glob("*.py"))
+    files += sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "agent").glob("*.ps1"))  # fan helper (ASUS)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for f in files:

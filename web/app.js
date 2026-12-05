@@ -320,6 +320,7 @@ function fromLaptop(m) {
   if (m.power !== undefined) onPower(m);
   if (m.timer !== undefined) onTimer(m);
   if (m.awake !== undefined) onAwake(m);
+  if (m.fan !== undefined) onFan(m);
   if (m.mixer) renderMixer(m.mixer);
   if (m.stat) renderStatus(m.stat);
   if (m.sub) subAck[m.sub] = m.on ? Date.now() : 0; // the laptop will push this tab's changes
@@ -452,7 +453,7 @@ $$('.pw').forEach(b => { b.dataset.label = b.lastChild.textContent; });
 $('powerBtn').addEventListener('click', () => {
   pwDisarm(); powerNote('Tap twice to confirm. Apps with unsaved work still ask before closing.');
   if (powerSheet.showModal) powerSheet.showModal(); else powerSheet.setAttribute('open', '');
-  if (isDirect() || (relayUp && agentOnline)) { send({ t: 'timer' }); send({ t: 'awake' }); } // is a timer or stay-awake set?
+  if (isDirect() || (relayUp && agentOnline)) { send({ t: 'timer' }); send({ t: 'awake' }); askFan(); } // timer, stay-awake, fan mode
 });
 $('powerClose').addEventListener('click', () => powerSheet.close());
 powerSheet.addEventListener('click', e => { if (e.target === powerSheet) powerSheet.close(); });
@@ -540,6 +541,29 @@ function onAwake(m) {
   else if (m.awakeNote) powerNote(m.awakeNote, 'bad');
   else if (m.awake) powerNote(`Staying awake for ${fmtMins(Math.max(1, Math.round((awakeAt - (Date.now() + clockOffset)) / 60000)))}.`, 'ok');
   renderAwake();
+}
+
+// ---- fan mode (ASUS Whisper / Standard / Performance, set on the laptop by its admin helper) ----
+const FAN_TEXT = { whisper: 'Whisper: quieter, runs a little warmer.', standard: 'Standard: balanced.',
+  performance: 'Performance: cools harder and lets the processor run faster. Louder.' };
+let fanBusy = false, fanWait = null;
+// No answer: an older laptop app, or an ASUS setting it couldn't reach
+const fanTimeout = () => { clearTimeout(fanWait); fanWait = setTimeout(() => { fanBusy = false; $('fanNote').textContent = "The laptop didn't answer. If this keeps happening, run install.bat on it again."; }, 15000); };
+const fanMark = mode => $$('#fanSeg [data-fan]').forEach(x => x.setAttribute('aria-checked', x.dataset.fan === mode));
+function askFan() { $('fanNote').textContent = 'Reading the fan mode…'; send({ t: 'fan' }); fanTimeout(); }
+$$('#fanSeg [data-fan]').forEach(b => b.addEventListener('click', () => {
+  if (!(isDirect() || (relayUp && agentOnline))) { $('fanNote').textContent = 'Not connected to the laptop right now.'; return; }
+  if (fanBusy) return;
+  fanBusy = true; fanMark(b.dataset.fan);
+  $('fanNote').textContent = 'Switching…';
+  send({ t: 'fan', mode: b.dataset.fan }); fanTimeout();
+}));
+function onFan(m) {
+  fanBusy = false; clearTimeout(fanWait);
+  const f = m.fan || {};
+  fanMark(f.mode);
+  const temp = f.tempC != null ? ` Laptop about ${f.tempC} °C.` : '';
+  $('fanNote').textContent = m.err || (FAN_TEXT[f.mode] ? FAN_TEXT[f.mode] + temp : 'Fan mode unknown.');
 }
 
 function onPower(m) {

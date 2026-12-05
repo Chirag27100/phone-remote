@@ -29,7 +29,7 @@ File transfer, screen preview and the game controller need the direct link.
 | **Apps** | Open windows and browser tabs: tap to switch, × to close. |
 | **Share** | Open a link on the laptop, copy text either way, send photos and files to Downloads › Phone Remote. |
 | **Game** | Phone becomes a virtual PS4 or Xbox 360 controller (needs the free ViGEmBus driver). |
-| ⏻ (top bar) | Lock, Sleep, Hibernate, Sign out, Restart, Shut down. |
+| ⏻ (top bar) | Lock, Sleep, Hibernate, Sign out, Restart, Shut down. Also Stay awake, a sleep timer, and on ASUS laptops the fan mode (Whisper, Standard, Performance). |
 
 ## Set up (Windows laptop)
 

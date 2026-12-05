@@ -43,6 +43,7 @@ import screen  # screen preview frames (agent/screen.py)
 import share  # links, clipboard, received files (agent/share.py)
 import power  # lock, sleep, hibernate, sign out, restart, shut down (agent/power.py)
 import session  # is the laptop locked? (agent/session.py)
+import fan  # ASUS fan mode through the admin helper tasks (agent/fan.py)
 
 SHARE_COMMANDS = ("open", "clip", "getclip", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status")
 
@@ -266,6 +267,7 @@ class Agent:
         self.gamepad = Gamepad(log)
         # Screenshots switch their thread to real-pixel (DPI-aware) mode, so they get their own
         self.screen_pool = ThreadPoolExecutor(1, thread_name_prefix="screen")
+        self.fan_pool = ThreadPoolExecutor(1, thread_name_prefix="fan")  # one fan change at a time
 
         self.client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
@@ -386,6 +388,9 @@ class Agent:
             return
         if t == "awake":
             self.awake_command(msg, reply, via)
+            return
+        if t == "fan":
+            asyncio.ensure_future(self.fan_command(msg, reply, via))
             return
         if t in APPS_COMMANDS:
             if t in ("focus", "tab", "closewin", "closetab"):
@@ -562,6 +567,21 @@ class Agent:
             log.info("Stay awake ended (%s)", why)
             if notify:
                 self.reply_relay({"awake": None, "awakeNote": notify})
+
+    # -- fan mode (ASUS Whisper / Standard / Performance). {t:'fan'} asks, {mode} changes it.
+    async def fan_command(self, msg: dict, reply, via: str):
+        mode = str(msg.get("mode") or "status")
+        if mode != "status":
+            log.info("Fan mode: %s (via %s)", mode, via)
+        try:
+            s = await self.loop.run_in_executor(self.fan_pool, fan.run, mode)
+        except Exception:
+            log.exception("Fan command failed")
+            s = {"err": "Something went wrong on the laptop."}
+        if s.get("err"):
+            log.warning("Fan %s: %s", mode, s["err"])
+        reply({"fan": {"mode": s.get("mode"), "tempC": s.get("tempC")} if s.get("mode") else None,
+               **({"err": s["err"]} if s.get("err") else {})})
 
     def _timer_fire(self, action: str):
         self.power_timer = self.timer_info = None
