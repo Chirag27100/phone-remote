@@ -40,20 +40,27 @@ File transfer, screen preview and the game controller need the direct link.
    It also offers to install the ViGEmBus controller driver (only needed for the Game tab).
 3. Your browser opens your private link with a QR code. In the app on your phone, tap **Scan QR code**.
 
-The agent now starts by itself each time you sign in. Run `install.bat` again to update it.
+The agent now starts by itself each time you sign in, as a Task Scheduler task ("PhoneRemote") that also starts it
+again within a minute if it ever stops. Run `install.bat` again to update it.
+
+While the laptop is **locked** the agent keeps running: Media, Apps, Share and the power menu still work, but Windows
+doesn't accept mouse, keys or typing on the lock screen, so the app shows "Laptop is locked" on the Touchpad tab.
+When the laptop is **signed out, asleep or hibernating**, nothing can run, so the phone shows "Laptop offline".
 
 | File | What it does |
 |---|---|
 | `install.bat` | Installs or updates the agent in `%LOCALAPPDATA%\PhoneRemote`, sets it to start at sign-in, and opens your pairing link |
 | `pair.bat` | Shows your pairing link again |
 | `pair.bat --new-key` | Makes a new key. **Every link you shared before stops working.** |
-| `uninstall.bat` | Stops the agent, removes it from start-up and deletes its files |
+| `uninstall.bat` | Removes the scheduled task, stops the agent and deletes its files |
 
 ## Security
 
 - Your link looks like `https://…netlify.app/#<channel>.<key>`. The part after `#` never leaves the browser, so Netlify never sees it.
 - Each relay command is encrypted and authenticated with AES-256-GCM using that key. Commands older than 2 minutes, and repeats of a command already received, are rejected.
 - Only http/https links can be opened on the laptop, and received files can only be saved inside Downloads › Phone Remote.
+- The site sends a strict Content-Security-Policy (no inline script or style, no eval; it may only connect to itself and the relay), so a script-injection bug can't send your key elsewhere. Text from the laptop (window titles) is always escaped before it is shown.
+- The agent ignores messages stamped before it started (so old captures can't be replayed after a restart), drops floods of messages before decrypting them, refuses files over 4 GB or that would fill the disk, and keeps `config.json` readable only by your Windows user.
 - Anyone who has your link can control your laptop. Treat it like a password, and use `pair.bat --new-key` if it leaks.
 
 ## Notes
@@ -69,5 +76,7 @@ The agent now starts by itself each time you sign in. Run `install.bat` again to
 py -3 -m http.server 8099 --directory web
 $env:PHONE_REMOTE_SITE = "http://localhost:8099"; py agent\agent.py --pair
 ```
+
+The page is `index.html` plus `style.css`, `app.js` and `theme-boot.js` (kept separate so the CSP can forbid inline code).
 
 Deploy: Netlify publishes the `web/` folder (see `netlify.toml`).

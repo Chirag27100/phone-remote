@@ -27,13 +27,19 @@ copy /y agent\*.py "%DEST%\" >nul
 rem Stop an older copy of the agent, if one is running
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | Where-Object { $_.CommandLine -like '*PhoneRemote\agent.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
 
-rem Start automatically (hidden) every time you sign in to Windows
-reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v PhoneRemote /t REG_SZ /d "\"%DEST%\venv\Scripts\pythonw.exe\" \"%DEST%\agent.py\"" /f >nul
-
-rem Start it now
-start "" "%DEST%\venv\Scripts\pythonw.exe" "%DEST%\agent.py"
+rem Start automatically (hidden) every time you sign in, and again within a minute if it ever stops
+"%DEST%\venv\Scripts\python.exe" "%DEST%\agent.py" --register-task
+if errorlevel 1 (
+  rem Task Scheduler said no: fall back to plain start-at-sign-in
+  reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v PhoneRemote /t REG_SZ /d "\"%DEST%\venv\Scripts\pythonw.exe\" \"%DEST%\agent.py\"" /f >nul
+  start "" "%DEST%\venv\Scripts\pythonw.exe" "%DEST%\agent.py"
+) else (
+  reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v PhoneRemote /f >nul 2>nul
+  schtasks /run /tn PhoneRemote >nul
+)
 
 echo.
-echo Done. The agent now runs in the background and starts by itself when you sign in.
+echo Done. The agent now runs in the background, starts by itself when you sign in,
+echo and is restarted within a minute if it ever stops.
 "%DEST%\venv\Scripts\python.exe" "%DEST%\agent.py" --pair
 pause

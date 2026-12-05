@@ -8,6 +8,7 @@ Phone <-> laptop sharing for the remote's Share tab (Windows):
 import ctypes
 import os
 import re
+import shutil
 import time
 import uuid
 from ctypes import wintypes
@@ -157,6 +158,9 @@ def downloads_dir() -> Path:
 
 
 DOWNLOADS = downloads_dir()
+MAX_FILE = 4 * 1024**3          # largest file the phone may send
+MAX_CLIP_IMAGE = 50_000_000     # largest image for the clipboard
+MIN_FREE = 512 * 1024**2        # always leave this much free on the disk
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -191,8 +195,13 @@ class Receiver:
     def start(self, fid: str, name: str, size: int, clip: bool = False):
         """clip=True: an image for the clipboard, kept in the temp folder, not Downloads."""
         self.abort()
+        size = int(size)
+        if size < 0 or size > (MAX_CLIP_IMAGE if clip else MAX_FILE):
+            raise ValueError("That file is too big to receive.")
         folder = Path(os.environ.get("TEMP", Path.home())) / "PhoneRemote" if clip else DOWNLOADS
         folder.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(folder).free < size + MIN_FREE:
+            raise ValueError("Not enough free space on the laptop.")
         path = unique_path(folder, safe_name(name))
         tmp = path.with_name(path.name + ".part")
         self.cur = {"id": fid, "path": path, "tmp": tmp, "fh": open(tmp, "wb"), "size": int(size), "got": 0, "clip": clip}
@@ -202,6 +211,9 @@ class Receiver:
         c = self.cur
         if c is None:
             return -1
+        if c["got"] + len(data) > c["size"]:  # more than it announced: stop, don't fill the disk
+            self.abort()
+            raise IOError("More data than announced.")
         c["fh"].write(data)
         c["got"] += len(data)
         return c["got"]

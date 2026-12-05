@@ -42,10 +42,16 @@ import media  # now playing + volume (agent/media.py)
 import screen  # screen preview frames (agent/screen.py)
 import share  # links, clipboard, received files (agent/share.py)
 import power  # lock, sleep, hibernate, sign out, restart, shut down (agent/power.py)
+import session  # is the laptop locked? (agent/session.py)
 
 SHARE_COMMANDS = ("open", "clip", "getclip", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status")
 
 APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
+
+# Commands that need the normal desktop: Windows ignores them on the lock screen
+INPUT_COMMANDS = ("m", "s", "c", "d", "u", "k", "txt")
+
+TASK_NAME = "PhoneRemote"  # the Task Scheduler task that keeps the agent running
 
 # ---- settings ---------------------------------------------------------------
 SITE_URL = os.environ.get("PHONE_REMOTE_SITE", "https://pocket-remote-cg.netlify.app")
@@ -53,6 +59,8 @@ BROKER_HOST = "broker.emqx.io"
 BROKER_PORT = 8883  # MQTT over TLS
 STUN_URL = "stun:stun.l.google.com:19302"  # helps the direct link find a path
 MAX_AGE_MS = 120_000  # reject messages older than this (replay protection)
+START_SLACK_MS = 5_000  # phone clocks may be a little behind until the first pong corrects them
+MAX_MSGS_PER_SEC = 400  # relay messages handled per second (the fast lane is separate, and direct)
 
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PhoneRemote"
 CONFIG_FILE = DATA_DIR / "config.json"
@@ -134,7 +142,20 @@ def load_config(new_key: bool = False) -> dict:
     if not cfg.get("channel") or not cfg.get("key"):
         cfg = {"channel": secrets.token_hex(12), "key": b64u(secrets.token_bytes(32))}
         CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
+    restrict_to_me(CONFIG_FILE)
     return cfg
+
+
+def restrict_to_me(path: Path):
+    """The pairing key is a password: only this Windows user (and the system) may read it."""
+    try:
+        import subprocess
+        user = os.environ.get("USERNAME")
+        if user and os.name == "nt":
+            subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F", "SYSTEM:F"],
+                           capture_output=True, timeout=10, creationflags=0x08000000)
+    except Exception:
+        log.warning("Could not restrict access to %s", path.name)
 
 
 def pairing_link(cfg: dict) -> str:
@@ -214,10 +235,15 @@ class Agent:
         self.cmd_topic = f"phoneremote/{self.channel}/c"
         self.status_topic = f"phoneremote/{self.channel}/s"
         self.seen = {}  # nonce -> time, to drop replayed messages
+        # The nonce list lives in memory, so after a restart it is empty. Refuse anything stamped
+        # before this start (minus a little slack for phone clocks) so old captures can't be replayed.
+        self.started_ms = time.time() * 1000 - START_SLACK_MS
+        self.flood = [0.0, 0]  # [second, messages seen in it]: caps work an attacker can force
         self.last_reject = {}
         self.last_ping_log = 0.0
         self.host = socket.gethostname()
         self.loop = None
+        self.locked = False  # lock screen showing: the phone pauses the touchpad
         self.peers = {}  # session id -> RTCPeerConnection
         # Open-apps work blocks (UI Automation is COM), so it gets its own thread
         self.apps_pool = ThreadPoolExecutor(1, thread_name_prefix="apps", initializer=self._apps_init)
@@ -276,6 +302,9 @@ class Agent:
         # Pings are harmless, so they skip the clock check: the pong carries
         # this laptop's time, which lets the page correct a phone clock that is off.
         skew = now - float(msg.get("ts", 0))
+        if msg.get("t") != "ping" and float(msg.get("ts", 0)) < self.started_ms:
+            self.reject("sent before the agent started (possible replay)")
+            return None
         if msg.get("t") != "ping" and abs(skew) > MAX_AGE_MS:
             self.reject(f"timestamp off by {skew / 1000:.0f} s (phone clock wrong?)")
             return None
@@ -285,10 +314,10 @@ class Agent:
         return msg
 
     def status(self, online: bool) -> bytes:
-        return self.seal({"ts": int(time.time() * 1000), "online": online, "host": self.host})
+        return self.seal({"ts": int(time.time() * 1000), "online": online, "host": self.host, "locked": self.locked})
 
     def reply_relay(self, obj: dict):
-        obj.update(ts=int(time.time() * 1000), online=True, host=self.host)
+        obj.update(ts=int(time.time() * 1000), online=True, host=self.host, locked=self.locked)
         self.client.publish(self.status_topic, self.seal(obj), qos=0)
 
     # -- relay callbacks (these run on paho's thread; hand work to the asyncio loop)
@@ -304,6 +333,13 @@ class Agent:
         log.info("Disconnected from relay (%s), retrying", reason_code)
 
     def on_message(self, client, userdata, message):
+        sec = int(time.time())
+        if self.flood[0] != sec:
+            self.flood = [sec, 0]
+        self.flood[1] += 1
+        if self.flood[1] > MAX_MSGS_PER_SEC:  # before decrypting: junk on the public relay can't eat the CPU
+            self.reject("too many messages per second")
+            return
         msg = self.open(message.payload)
         if msg is None:
             return
@@ -330,7 +366,7 @@ class Agent:
             if now - self.last_ping_log > 60:  # show remotes in the log, once a minute
                 self.last_ping_log = now
                 log.info("Remote connected via %s (%s)", via, msg.get("ua", "?"))
-            reply({"pong": msg.get("id"), "ts": int(now * 1000)})
+            reply({"pong": msg.get("id"), "ts": int(now * 1000), "locked": self.locked})
             return
         if t == "sub":  # the phone opened (or left) the Apps or Media tab
             self.subscribe(str(msg.get("topic", "")), bool(msg.get("on")), reply,
@@ -349,6 +385,10 @@ class Agent:
             if t in ("focus", "tab", "closewin", "closetab"):
                 log.info("Command %s via %s", t, via)
             asyncio.ensure_future(self.apps_command(msg, reply))
+            return
+        if self.locked and t in INPUT_COMMANDS:
+            if t == "txt":  # say so, instead of "typed" into a window that isn't there
+                reply({"locked": True, "typedErr": msg.get("id")})
             return
         if t not in ("m", "s"):  # moves and scrolls are too frequent to log
             log.info("Command %s via %s", t if t != "k" else f"key {msg.get('k')}", via)
@@ -562,7 +602,12 @@ class Agent:
         @channel.on("message")
         def on_bulk(data):
             if isinstance(data, bytes):
-                got = rx.chunk(data)
+                try:
+                    got = rx.chunk(data)
+                except IOError as e:
+                    log.warning("File receive stopped: %s", e)
+                    send({"t": "ferr", "err": str(e)[:200]})
+                    return
                 if got >= 0 and got // 1_000_000 != (got - len(data)) // 1_000_000:
                     send({"t": "fp", "id": rx.cur["id"], "got": got})  # progress every MB
                 return
@@ -840,6 +885,21 @@ class Agent:
         self.np_last = (base, pos, now)
         return f"{base}|{pos}"
 
+    def check_lock(self):
+        """Notice the lock screen coming and going. The phone also learns it from every
+        pong (within ~3 s); the retained status below tells a phone that connects later."""
+        try:
+            locked = session.is_locked()
+        except Exception:
+            return
+        if locked == self.locked:
+            return
+        self.locked = locked
+        mover.flush()
+        log.info("Laptop %s", "locked: touchpad and typing paused" if locked else "unlocked")
+        if self.client.is_connected():
+            self.client.publish(self.status_topic, self.status(True), qos=1, retain=True)
+
     async def watch_loop(self):
         """Backstops for what Windows doesn't announce: volume and seeking (every
         second, ~3 ms), and tabs closed in the background (every 15 s)."""
@@ -853,6 +913,7 @@ class Agent:
                 self.kick("apps")
             if n % 5 == 0:
                 self.watch()  # stop watchers once subscriptions expire
+            self.check_lock()
 
     async def run_async(self):
         self.loop = asyncio.get_running_loop()
@@ -895,8 +956,77 @@ def setup_logging(console: bool):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
+def register_task() -> int:
+    """Replace the start-at-sign-in Run key with a Task Scheduler task that starts the agent at
+    sign-in and, if it ever stops (crash, killed), starts it again within a minute: a trigger
+    fires every minute, and "do not start a new instance" makes it a no-op while the agent runs.
+    It runs hidden, as you, with no admin rights, also on battery."""
+    import subprocess
+    import tempfile
+    from xml.sax.saxutils import escape
+
+    exe = Path(sys.executable)
+    exe = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
+    script = Path(__file__).resolve()
+    user = "\\".join(x for x in (os.environ.get("USERDOMAIN"), os.environ.get("USERNAME")) if x)
+    xml = f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Phone Remote: lets your phone control this laptop. Keeps the agent running.</Description></RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{escape(user)}</UserId>
+    </LogonTrigger>
+    <TimeTrigger>
+      <Enabled>true</Enabled>
+      <StartBoundary>2020-01-01T00:00:00</StartBoundary>
+      <Repetition><Interval>PT1M</Interval></Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author"><UserId>{escape(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec><Command>{escape(str(exe))}</Command><Arguments>"{escape(str(script))}"</Arguments><WorkingDirectory>{escape(str(script.parent))}</WorkingDirectory></Exec>
+  </Actions>
+</Task>
+"""
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "task.xml"
+        f.write_text(xml, encoding="utf-16")
+        r = subprocess.run(["schtasks", "/create", "/tn", TASK_NAME, "/xml", str(f), "/f"],
+                           capture_output=True, text=True, creationflags=0x08000000)
+    if r.returncode:
+        print("Could not create the Task Scheduler task:", (r.stdout + r.stderr).strip())
+    return r.returncode
+
+
+def remove_task() -> int:
+    import subprocess
+    r = subprocess.run(["schtasks", "/delete", "/tn", TASK_NAME, "/f"], capture_output=True, text=True,
+                       creationflags=0x08000000)
+    return r.returncode
+
+
 def main():
     args = set(sys.argv[1:])
+    if "--register-task" in args:
+        sys.exit(register_task())
+    if "--remove-task" in args:
+        sys.exit(remove_task())
     if "--pair" in args or "--new-key" in args:
         cfg = load_config(new_key="--new-key" in args)
         link = pairing_link(cfg)

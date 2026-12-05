@@ -16,6 +16,27 @@
     Referrer-Policy = "no-referrer"
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
+    # No inline script or style and no eval; the page may only talk to itself and the MQTT relay
+    # (blob:/data: images are the screen preview, artwork and app icons). A script-injection bug
+    # therefore can't load outside code or send the pairing key anywhere else.
+    Content-Security-Policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src 'self' wss://broker.emqx.io:8084; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    Permissions-Policy = "camera=(self), microphone=(), geolocation=(), payment=()"
+
+# The app's own files keep their names between versions: always re-check them
+[[headers]]
+  for = "/app.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/style.css"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/theme-boot.js"
+  [headers.values]
+    Cache-Control = "no-cache"
 
 # The service worker must always be re-checked so app updates reach installed copies
 [[headers]]

@@ -1,10 +1,13 @@
 // Phone Remote service worker: makes the app installable and lets it open
 // instantly (and offline). The page itself is fetched fresh when online so
 // updates arrive on the next launch; libraries and icons come from the cache.
-const CACHE = 'phone-remote-v14';
+const CACHE = 'phone-remote-v15';
 const KEEP = [CACHE, 'pr-art'];  // pr-art: Now playing covers, managed by the page
 const SHELL = [
   '/',
+  '/style.css',
+  '/theme-boot.js',
+  '/app.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
@@ -35,6 +38,16 @@ self.addEventListener('fetch', e => {
       fetch(req)
         .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put('/', copy)); return res; })
         .catch(() => caches.match('/'))
+    );
+    return;
+  }
+  // The app's own files change without a new name: network first, cache when offline
+  const path = new URL(req.url).pathname;
+  if (['/app.js', '/style.css', '/theme-boot.js'].includes(path)) {
+    e.respondWith(
+      fetch(req)
+        .then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); } return res; })
+        .catch(() => caches.match(req))
     );
     return;
   }
