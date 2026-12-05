@@ -570,17 +570,3 @@
 .qr-note { margin: 4px 0 10px; }
 
 .copy-sink { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-
-/* Clipboard bar: a laptop copy ready for this phone, on every tab */
-.clipbar { position: fixed; z-index: 60; left: 50%; transform: translateX(-50%);
-  top: calc(env(safe-area-inset-top, 0px) + 10px); width: min(560px, calc(100% - 20px));
-  display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px; padding: 10px 8px 10px 14px;
-  border-radius: var(--r-md); background: var(--surface); color: var(--ink);
-  box-shadow: 0 10px 30px rgba(0,0,0,.28), inset 0 0 0 1px var(--line); }
-.clipbar[hidden] { display: none; }
-.clipbar .cb-text { min-width: 0; display: grid; gap: 2px; }
-.clipbar small { color: var(--muted); font-size: 12px; }
-.clipbar #clipBarText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
-.clipbar .btn { height: 40px; padding: 0 14px; }
-.clipbar.note { grid-template-columns: 1fr auto; }
-.clipbar.note .btn { display: none; }

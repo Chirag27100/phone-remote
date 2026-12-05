@@ -28,7 +28,6 @@ File transfer, screen preview and the game controller need the direct link.
 | **Media** | Play/pause, next/previous, seek, fullscreen; now playing (title, artist, artwork) and the real volume level. |
 | **Apps** | Open windows and browser tabs: tap to switch, × to close. |
 | **Share** | Open a link on the laptop, copy text either way, send photos and files to Downloads › Phone Remote. |
-| 📋 (top bar) | Clipboard sync. Copy on the laptop and the app shows a **Copy** bar on every tab (one tap puts it on the phone). The clipboard button sends the phone's clipboard to the laptop. Phones only allow copy and paste on a tap, so it can't be fully automatic. Password-manager copies are never sent. |
 | **Game** | Phone becomes a virtual PS4 or Xbox 360 controller (needs the free ViGEmBus driver). |
 | ⏻ (top bar) | Lock, Sleep, Hibernate, Sign out, Restart, Shut down. |
 
