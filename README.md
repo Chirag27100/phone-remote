@@ -44,6 +44,10 @@ and files between any iPhone, Android phone or laptop. No laptop agent is needed
   reach you. Files go over a direct encrypted link, each 60 KB piece is also encrypted with AES-256-GCM under a key
   only the two devices share, and every file is checked with SHA-256. Interrupted transfers resume.
 - **Folders:** on iPhone, zip them in the Files app first (long-press → Compress).
+- **Notifications:** tap **Turn on** under Notifications so friends can ping you ("Chirag wants to send you 3 files")
+  when your Drop is closed. On iPhone this needs Drop added to the Home Screen and opened from there. The ping goes
+  through `netlify/functions/ping.mjs`, which only sees a push address, a friend id and a count. One-time setup of
+  its keys: `node tools/setup-push.mjs` (stores them in the Netlify site settings), then deploy.
 
 ## Set up (Windows laptop)
 

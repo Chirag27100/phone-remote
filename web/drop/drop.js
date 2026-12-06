@@ -137,6 +137,7 @@ async function signal(f, msg, withPub = false) {
   if (!relayUp) return false;
   const k = await pairKeys(f.id, f.pub);
   const iv = crypto.getRandomValues(new Uint8Array(12));
+  if (['here', 'hereAck', 'welcome'].includes(msg.t)) msg = { ...msg, push: myPush }; // so they can ping us later
   const body = enc.encode(JSON.stringify({ ...msg, ts: Date.now(), mid: rand(9) }));
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(`${me.id}>${f.id}`) }, k.sig, body);
   const env = { v: 1, f: me.id, n: b64u(iv), c: b64u(ct) };
@@ -184,6 +185,10 @@ async function onRelay(payload) {
   }
   seen.set(f.id, Date.now());
   if (msg.name && cleanName(msg.name) && cleanName(msg.name) !== f.name) { f.name = cleanName(msg.name); saveFriends(); }
+  if ('push' in msg) { // their push address (or null: notifications off)
+    const p = validPush(msg.push);
+    if (JSON.stringify(p) !== JSON.stringify(f.push || null)) { if (p) f.push = p; else delete f.push; saveFriends(); }
+  }
   switch (msg.t) {
     case 'hello': // a friend we already have scanned our code again (they may have lost us)
       if (invite && msg.token === invite.token) closeAdd();
@@ -346,7 +351,15 @@ async function sendOffer(x) {
   if (!sent) return lost(x, 'Not connected to the internet.');
   x.askedAt = Date.now();
   setTimeout(() => {
-    if (x.pc === pc && x.state === 'connecting' && !x.answered) setState(x, 'waiting', `Waiting for ${f.name} to open Drop…`);
+    if (x.pc !== pc || x.state !== 'connecting' || x.answered) return;
+    setState(x, 'waiting', `Waiting for ${f.name} to open Drop…`);
+    if (f.push && !x.pinged) { // their Drop is closed: send them a notification (once per transfer)
+      x.pinged = true;
+      ping(f.push, me.id, x.meta.length).then(r => {
+        if (r.gone) { delete f.push; saveFriends(); }
+        if (r.ok && x.state === 'waiting') setState(x, 'waiting', `${f.name} got a notification. Keep Drop open until they accept.`);
+      });
+    }
   }, online(f.id) ? 45000 : 8000);
 }
 function retryWaiting(fid) { // a friend came online: re-ask for anything waiting on them
@@ -533,6 +546,85 @@ function download(file) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+
+// ---------------------------------------------------------------- notifications
+// Turned on per device. The push address goes only to friends; /api/ping sends the ping.
+let myPush = null;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function validPush(p) {
+  if (!p || typeof p.endpoint !== 'string' || !p.endpoint.startsWith('https://') || p.endpoint.length > 1000) return null;
+  if (!p.keys || typeof p.keys.p256dh !== 'string' || typeof p.keys.auth !== 'string') return null;
+  return { endpoint: p.endpoint, keys: { p256dh: p.keys.p256dh.slice(0, 200), auth: p.keys.auth.slice(0, 100) } };
+}
+async function ping(sub, from, count) {
+  try {
+    const r = await fetch('/api/ping', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sub, from, count }) });
+    return await r.json();
+  } catch (e) { return { ok: false }; }
+}
+async function serverKey() {
+  const r = await fetch('/api/ping', { cache: 'no-store' });
+  const o = await r.json().catch(() => ({}));
+  if (!r.ok || !o.key) throw new Error(o.err || 'Notifications are not set up on the site yet.');
+  return o.key;
+}
+const keyOf = sub => sub && sub.options && sub.options.applicationServerKey ? b64u(sub.options.applicationServerKey) : '';
+// On start: pick up this device's subscription (made again if the site's key changed)
+async function refreshPush() {
+  myPush = null;
+  if (!pushSupported() || Notification.permission !== 'granted') return renderPush();
+  try {
+    const reg = await Promise.race([navigator.serviceWorker.ready, sleep(6000).then(() => null)]);
+    if (!reg) throw new Error('the app is still loading; try again in a moment');
+    let sub = await reg.pushManager.getSubscription();
+    const key = await serverKey().catch(() => '');
+    if (sub && key && keyOf(sub) && keyOf(sub) !== key) { await sub.unsubscribe(); sub = null; }
+    if (!sub && key) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) });
+    myPush = sub ? validPush(sub.toJSON()) : null;
+  } catch (e) { myPush = null; }
+  renderPush();
+}
+async function enablePush() {
+  try {
+    if ((await Notification.requestPermission()) !== 'granted') { toast('Notifications were not allowed.'); return renderPush(); }
+    await refreshPush();
+    if (!myPush) throw new Error('the phone gave no push address');
+    announce(); // tell friends straight away
+    const r = await ping(myPush, 'test', 0);
+    toast(r.ok ? 'Notifications are on. A test notification is on its way.' : 'Notifications are on, but the test ping failed.');
+  } catch (e) { toast("Couldn't turn on notifications: " + e.message); }
+  renderPush();
+}
+function renderPush() {
+  const card = $('notify'), btn = $('notifyBtn'), text = $('notifyText');
+  if (!card) return;
+  card.hidden = false; btn.hidden = false;
+  if (!pushSupported()) {
+    if (isIOS && !standalone()) {
+      text.textContent = 'To be pinged when friends send you files, add Drop to your Home Screen (Share → Add to Home Screen) and open it from there.';
+      btn.hidden = true;
+    } else card.hidden = true;
+    return;
+  }
+  if (Notification.permission === 'denied') {
+    text.textContent = 'Blocked. Allow notifications for this site in your browser or phone settings to be pinged.';
+    btn.hidden = true;
+  } else if (Notification.permission === 'granted' && myPush) {
+    text.textContent = 'On. Friends can ping you when they send files, even when Drop is closed.';
+    btn.textContent = 'Test';
+  } else {
+    text.textContent = 'Get pinged when a friend sends you files, even when Drop is closed.';
+    btn.textContent = 'Turn on';
+  }
+}
+$('notifyBtn').addEventListener('click', async () => {
+  if (Notification.permission === 'granted' && myPush) {
+    const r = await ping(myPush, 'test', 0);
+    toast(r.ok ? 'Test notification sent.' : (r.gone ? 'This device stopped accepting pings. Tap Turn on again.' : 'The test ping failed.'));
+    if (r.gone) { myPush = null; renderPush(); }
+  } else enablePush();
+});
 
 // ---------------------------------------------------------------- page
 let toastTimer = null;
@@ -802,6 +894,7 @@ async function start() {
   store.list().then(names => names.forEach(n => store.remove(n).catch(() => {}))).catch(() => {});
   connectRelay();
   render();
+  refreshPush().then(announce);
   const inv = parseInvite(location.hash);
   if (inv) { history.replaceState(null, '', location.pathname); useInvite(inv); }
 }

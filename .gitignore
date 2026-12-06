@@ -6,3 +6,4 @@ __pycache__/
 .claude/
 config.json
 web/download/
+node_modules/
