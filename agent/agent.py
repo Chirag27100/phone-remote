@@ -46,7 +46,7 @@ import session  # is the laptop locked? (agent/session.py)
 import fan  # ASUS fan mode through the admin helper tasks (agent/fan.py)
 import notify  # Windows notifications: things that arrived from the phone (agent/notify.py)
 
-SHARE_COMMANDS = ("notify", "open", "clip", "getclip", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status")
+SHARE_COMMANDS = ("notify", "open", "clip", "getclip", "getclipimg", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status")
 
 APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
 
@@ -632,7 +632,37 @@ class Agent:
                 if ok:  # the text itself isn't shown: it may be a password
                     self.toast("Copied from your phone", f"{len(text):,} characters are on the clipboard. Press Ctrl+V to paste.", tag="clip")
             elif t == "getclip":
-                reply({"clip": await run(share.get_clipboard)})
+                text = await run(share.get_clipboard)
+                out = {"clip": text}
+                if not text:  # no text: maybe a picture (screenshot, copied image or image file)
+                    self.clip_img = await run(share.clipboard_image)
+                    if self.clip_img:
+                        data, mime, name = self.clip_img
+                        out["clipImg"] = {"name": name, "type": mime, "size": len(data)}
+                reply(out)
+            elif t == "getclipimg":
+                # The clipboard image in pieces (works over the direct link and over the relay).
+                # The relay can lose pieces: the phone then asks again for just the missing ones.
+                part = 48 * 1024
+                sent = getattr(self, "clip_send", None)
+                again = isinstance(msg.get("parts"), list) and sent and sent["id"] == msg.get("id") \
+                    and time.monotonic() - sent["at"] < 300
+                if not again:
+                    img = getattr(self, "clip_img", None) or await run(share.clipboard_image)
+                    self.clip_img = None
+                    if not img:
+                        reply({"clipImgErr": "The laptop's clipboard no longer holds an image."})
+                        return
+                    data, mime, name = img
+                    sent = self.clip_send = {"id": secrets.token_hex(4), "data": data, "type": mime, "name": name,
+                                             "n": max(1, -(-len(data) // part)), "at": time.monotonic()}
+                    log.info("Sending the clipboard image to the phone (%d KB) via %s", len(data) // 1024, via)
+                n = sent["n"]
+                which = [i for i in msg["parts"][:400] if isinstance(i, int) and 0 <= i < n] if again else range(n)
+                for i in which:
+                    reply({"clipImgPart": sent["id"], "i": i, "n": n, "name": sent["name"], "type": sent["type"],
+                           "data": base64.b64encode(sent["data"][i * part:(i + 1) * part]).decode()})
+                    await asyncio.sleep(0 if via == "direct" else 0.05)
             elif t == "np":
                 try:
                     np = await asyncio.wait_for(media.now_playing(), 3)

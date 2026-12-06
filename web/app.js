@@ -316,6 +316,7 @@ function fromLaptop(m) {
   if (m.typed) onTyped(m.typed, m.window);
   if (m.wins || m.icon !== undefined || m.focused !== undefined || m.tabbed !== undefined || m.closed !== undefined || m.appsError) onApps(m);
   if (m.np !== undefined || m.vol !== undefined || m.artid !== undefined || m.opened !== undefined || m.clipped !== undefined
+      || m.clipImgPart !== undefined || m.clipImgErr !== undefined
       || m.clip !== undefined || m.revealed !== undefined || m.shareError) onShare(m);
   if (m.power !== undefined) onPower(m);
   if (m.timer !== undefined) onTimer(m);
@@ -998,6 +999,7 @@ async function copyToDevice(text) {
   return ok;
 }
 $('clipCopy').addEventListener('click', async () => {
+  if (clipImage) { copyImageToPhone(); return; }
   if (!clipValue) { setLabel($('clipCopy'), 'Nothing to copy'); setTimeout(() => setLabel($('clipCopy'), 'Copy to phone'), 2000); return; }
   if (await copyToDevice(clipValue)) setLabel($('clipCopy'), 'Copied to phone');
   else {  // last resort: select the text so the phone's own Copy button appears
@@ -1020,13 +1022,20 @@ onShare = m => {
   if (m.clipped === true) localNotify('Copied to the laptop', 'It\u2019s on the laptop\u2019s clipboard. Press Ctrl+V there to paste.', 'clip');
   if (m.clip !== undefined) {
     clipValue = m.clip;
+    clipImage = null; clipParts = null;
+    $('clipImg').hidden = true; $('clipSave').hidden = true;
     $('clipBox').hidden = false;
-    $('clipText').textContent = m.clip || "The laptop's clipboard is empty (or holds a picture or file).";
+    $('clipText').hidden = false;
+    $('clipText').textContent = m.clip || (m.clipImg ? `Getting the image from the laptop (${fmtSize(m.clipImg.size)})…`
+      : "The laptop's clipboard is empty (or holds a file that isn't an image).");
     $('clipCopy').hidden = !m.clip;
+    if (!m.clip && m.clipImg) send({ t: 'getclipimg' }); // a picture: fetch it, in pieces
     const open = $('clipOpen');
     open.hidden = !isUrl(m.clip || '');
     if (!open.hidden) open.href = m.clip.trim();
   }
+  if (m.clipImgPart !== undefined) onClipImagePart(m);
+  if (m.clipImgErr) { $('clipText').hidden = false; $('clipText').textContent = m.clipImgErr; }
   if (m.shareError) shareNote('Something went wrong on the laptop. Try again.', 'bad');
 };
 
@@ -1592,5 +1601,76 @@ async function localNotify(title, body, tag) {
     if (reg) await reg.showNotification(title, opts); else new Notification(title, opts);
   } catch (e) { /* not allowed right now */ }
 }
+
+// ================= image on the laptop's clipboard -> this device =================
+// "Get laptop clipboard" with a picture there (a screenshot, an image copied in a browser, or an
+// image file copied in Explorer): the laptop sends it in pieces, at full quality.
+let clipImage = null, clipParts = null;
+// The relay can drop pieces: when they stop coming, ask the laptop for just the missing ones
+function clipWatchdog() {
+  clearTimeout(clipParts && clipParts.timer);
+  if (!clipParts) return;
+  clipParts.timer = setTimeout(() => {
+    if (!clipParts || clipParts.got >= clipParts.n) return;
+    if (++clipParts.rounds > 8) {
+      $('clipText').textContent = "Couldn't get the whole image. Tap Get laptop clipboard to try again (on the same Wi-Fi it's faster).";
+      clipParts = null; return;
+    }
+    const missing = [];
+    for (let i = 0; i < clipParts.n && missing.length < 400; i++) if (!clipParts.parts[i]) missing.push(i);
+    send({ t: 'getclipimg', id: clipParts.id, parts: missing });
+    clipWatchdog();
+  }, 3000);
+}
+function onClipImagePart(m) {
+  if (!clipParts || clipParts.id !== m.clipImgPart) {
+    if (clipParts) clearTimeout(clipParts.timer);
+    clipParts = { id: m.clipImgPart, n: m.n, got: 0, parts: new Array(m.n), name: m.name, type: m.type, rounds: 0, timer: null };
+  }
+  clipWatchdog();
+  if (clipParts.parts[m.i]) return;
+  clipParts.parts[m.i] = Uint8Array.from(atob(m.data), c => c.charCodeAt(0));
+  clipParts.got++;
+  $('clipText').textContent = `Getting the image from the laptop… ${Math.round(100 * clipParts.got / clipParts.n)}%`;
+  if (clipParts.got < clipParts.n) return;
+  clearTimeout(clipParts.timer);
+  const blob = new Blob(clipParts.parts, { type: clipParts.type || 'image/png' });
+  clipImage = new File([blob], clipParts.name || 'Laptop clipboard.png', { type: blob.type });
+  clipParts = null;
+  const img = $('clipImg');
+  if (img.src) URL.revokeObjectURL(img.src);
+  img.src = URL.createObjectURL(clipImage);
+  img.hidden = false;
+  $('clipText').textContent = `${clipImage.name} · ${fmtSize(clipImage.size)}`;
+  $('clipCopy').hidden = false; $('clipSave').hidden = false;
+}
+// Phones only accept PNG on the clipboard, so other formats are converted for copying (Save keeps the original)
+const toPng = async blob => {
+  if (blob.type === 'image/png') return blob;
+  const bmp = await createImageBitmap(blob);
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  c.getContext('2d').drawImage(bmp, 0, 0);
+  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('convert')), 'image/png'));
+};
+async function copyImageToPhone() {
+  try {
+    if (!navigator.clipboard || !window.ClipboardItem) throw new Error('unsupported');
+    // The promise keeps Safari's "this came from a tap" permission while the PNG is prepared
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': toPng(clipImage) })]);
+    setLabel($('clipCopy'), 'Copied to phone');
+  } catch (e) {
+    setLabel($('clipCopy'), "Can't copy: tap Save");
+  }
+  setTimeout(() => setLabel($('clipCopy'), 'Copy to phone'), 2500);
+}
+$('clipSave').addEventListener('click', async () => {
+  if (!clipImage) return;
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [clipImage] })) { await navigator.share({ files: [clipImage] }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(clipImage); a.download = clipImage.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+});
 
 })();

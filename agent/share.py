@@ -253,3 +253,37 @@ def reveal(path: str) -> bool:
         return True
     except OSError:
         return False
+
+
+# ---------------------------------------------------------------- clipboard images (laptop -> phone)
+IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
+               "heic": "image/heic", "heif": "image/heif", "bmp": "image/bmp"}
+MAX_CLIP_SEND = 50 * 1048576  # largest clipboard image sent to the phone
+
+
+def clipboard_image():
+    """The image on the laptop's clipboard, ready to send: (bytes, mime type, file name), or None.
+    A copied picture (screenshot, image copied in a browser) is sent as PNG, losslessly; an image
+    file copied in Explorer is sent as the original file."""
+    try:
+        from PIL import ImageGrab
+        grabbed = ImageGrab.grabclipboard()
+    except Exception:
+        return None
+    if grabbed is None:
+        return None
+    if isinstance(grabbed, list):  # files copied in Explorer: the first image among them
+        for path in grabbed:
+            p = Path(path)
+            mime = IMAGE_TYPES.get(p.suffix.lower().lstrip("."))
+            if mime and p.is_file() and p.stat().st_size <= MAX_CLIP_SEND:
+                return p.read_bytes(), mime, p.name
+        return None
+    import io
+    buf = io.BytesIO()
+    img = grabbed if grabbed.mode in ("RGB", "RGBA", "L", "LA", "P") else grabbed.convert("RGBA")
+    img.save(buf, "PNG")
+    data = buf.getvalue()
+    if len(data) > MAX_CLIP_SEND:
+        return None
+    return data, "image/png", "Laptop clipboard.png"
