@@ -29,6 +29,7 @@ File transfer, screen preview and the game controller need the direct link.
 | **Apps** | Open windows and browser tabs: tap to switch, × to close. |
 | **Share** | Open a link on the laptop, copy text either way, send photos and files to Downloads › Phone Remote. |
 | **Game** | Phone becomes a virtual PS4 or Xbox 360 controller (needs the free ViGEmBus driver). |
+| Notifications | Settings: **Notifications on the laptop** (Windows notifications when text, an image or files from the phone arrive) and **Notifications on this device** ("Copied to the laptop", "3 photos saved on the laptop"). On iPhone the second needs the app on the Home Screen. |
 | ⏻ (top bar) | Lock, Sleep, Hibernate, Sign out, Restart, Shut down. Also Stay awake, a sleep timer, and on ASUS laptops the fan mode (Whisper, Standard, Performance). |
 
 ## Drop: send photos and files to friends

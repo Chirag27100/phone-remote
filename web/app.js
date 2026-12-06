@@ -406,7 +406,11 @@ showLat.addEventListener('change', () => { store.set('showLat', showLat.checked 
 // Game mouse: the laptop sends relative movement (what games read) instead of placing the cursor
 const rawMouse = $('rawMouse');
 rawMouse.checked = store.get('rawMouse') === '1';
-function sendMouseMode() { if (isDirect() || (relayUp && agentOnline)) send({ t: 'mmode', raw: rawMouse.checked }); }
+function sendMouseMode() {
+  if (!(isDirect() || (relayUp && agentOnline))) return;
+  send({ t: 'mmode', raw: rawMouse.checked });
+  send({ t: 'notify', on: $('notifyLaptop').checked }); // Windows notifications on the laptop
+}
 rawMouse.addEventListener('change', () => { store.set('rawMouse', rawMouse.checked ? '1' : '0'); sendMouseMode(); });
 
 const sheet = $('sheet');
@@ -1013,6 +1017,7 @@ onShare = m => {
   }
   if (m.opened !== undefined) shareNote(m.opened ? 'Opened on the laptop.' : 'Only web links (http or https) can be opened.', m.opened ? 'ok' : 'bad');
   if (m.clipped !== undefined) shareNote(m.clipped ? "Copied to the laptop's clipboard. Press Ctrl+V there." : "Couldn't reach the laptop's clipboard. Try again.", m.clipped ? 'ok' : 'bad');
+  if (m.clipped === true) localNotify('Copied to the laptop', 'It\u2019s on the laptop\u2019s clipboard. Press Ctrl+V there to paste.', 'clip');
   if (m.clip !== undefined) {
     clipValue = m.clip;
     $('clipBox').hidden = false;
@@ -1056,6 +1061,7 @@ function drain(ch) {
     ch.addEventListener('bufferedamountlow', done);
   });
 }
+const savedBatch = []; // names saved on the laptop since the queue started
 async function pumpXfers() {
   if (xferBusy) return;
   xferBusy = true;
@@ -1081,6 +1087,7 @@ async function pumpXfers() {
       if (x.clip) { // image is now on the laptop's clipboard
         x.li.children[1].textContent = 'Copied';
         shareNote('Image copied to the laptop. Press Ctrl+V there to paste it.', 'ok');
+        localNotify('Image copied to the laptop', 'It\u2019s on the laptop\u2019s clipboard. Press Ctrl+V there to paste.', 'clip');
         setShareImage(null);
         continue;
       }
@@ -1088,6 +1095,7 @@ async function pumpXfers() {
       b.onclick = () => send({ t: 'reveal', path: result.path });
       x.li.children[1].replaceWith(b);
       x.li.firstChild.textContent = result.name;
+      savedBatch.push(result.name);
     } catch (e) {
       xferState(x, e.message === 'lost' ? 'Connection dropped. Try again.' : (x.clip ? "Couldn't copy it on the laptop" : "Couldn't save it on the laptop"), 100, 'fail');
       if (x.clip) shareNote(e.message === 'lost' ? 'Connection dropped. Try again.' : (e.message || "Couldn't copy the image."), 'bad');
@@ -1095,6 +1103,12 @@ async function pumpXfers() {
     } finally { xferWait = null; }
   }
   xferBusy = false;
+  if (savedBatch.length) { // the queue is empty: one notification for everything saved
+    const names = savedBatch.splice(0);
+    const photo = names.every(n => /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(n));
+    const what = names.length === 1 ? (photo ? 'Photo' : 'File') : `${names.length} ${photo ? 'photos' : 'files'}`;
+    localNotify(`${what} saved on the laptop`, (names.length === 1 ? names[0] : names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '')) + '. In Downloads \u203a Phone Remote.', 'files');
+  }
 }
 
 // ================= screen preview (behind the touchpad) =================
@@ -1546,4 +1560,37 @@ onTyped = (id, win) => {
 };
 $('txtForm').addEventListener('submit', e => { e.preventDefault(); sendText(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
+// ================= notifications on this device =================
+// Shown when something you sent is done on the laptop ("Copied to the laptop", "3 photos saved").
+// Uses the app's service worker where there is one (needed on phones), else a plain notification.
+const notifyHere = $('notifyHere');
+const canNotify = 'Notification' in window;
+notifyHere.checked = canNotify && store.get('notifyHere') === '1' && Notification.permission === 'granted';
+if (!canNotify) {
+  notifyHere.disabled = true;
+  $('notifyHereSub').textContent = isIOS
+    ? 'On iPhone, add this app to the Home Screen (Share → Add to Home Screen) and open it from there to get notifications.'
+    : "This browser can't show notifications.";
+}
+notifyHere.addEventListener('change', async () => {
+  if (notifyHere.checked) {
+    const p = await Notification.requestPermission().catch(() => 'denied');
+    if (p !== 'granted') {
+      notifyHere.checked = false;
+      $('notifyHereSub').textContent = 'Notifications are blocked for this site. Allow them in the browser or phone settings.';
+    } else localNotify('Notifications are on', "You'll see things like \u201cCopied to the laptop\u201d here.", 'test');
+  }
+  store.set('notifyHere', notifyHere.checked ? '1' : '0');
+});
+$('notifyLaptop').checked = store.get('notifyLaptop') !== '0';
+$('notifyLaptop').addEventListener('change', () => { store.set('notifyLaptop', $('notifyLaptop').checked ? '1' : '0'); sendMouseMode(); });
+async function localNotify(title, body, tag) {
+  if (!notifyHere.checked || !canNotify || Notification.permission !== 'granted') return;
+  const opts = { body, tag: 'remote-' + tag, renotify: true, icon: '/icons/icon-192.png', badge: '/icons/favicon-32.png', data: { url: '/' } };
+  try {
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) await reg.showNotification(title, opts); else new Notification(title, opts);
+  } catch (e) { /* not allowed right now */ }
+}
+
 })();

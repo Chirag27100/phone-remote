@@ -44,8 +44,9 @@ import share  # links, clipboard, received files (agent/share.py)
 import power  # lock, sleep, hibernate, sign out, restart, shut down (agent/power.py)
 import session  # is the laptop locked? (agent/session.py)
 import fan  # ASUS fan mode through the admin helper tasks (agent/fan.py)
+import notify  # Windows notifications: things that arrived from the phone (agent/notify.py)
 
-SHARE_COMMANDS = ("open", "clip", "getclip", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status")
+SHARE_COMMANDS = ("notify", "open", "clip", "getclip", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status")
 
 APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
 
@@ -230,6 +231,10 @@ class Agent:
     TAB_REFRESH = 15  # seconds before a browser's tab list is re-read even if its title is the same
 
     def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.notify_on = cfg.get("notify", True)  # Windows notifications for things from the phone
+        self.rx_batch = []        # names of files received in a row (one notification for the lot)
+        self.rx_batch_timer = None
         self.channel = cfg["channel"]
         self.aad = self.channel.encode()
         self.aes = AESGCM(unb64u(cfg["key"]))
@@ -606,7 +611,16 @@ class Agent:
         t = msg["t"]
         run = lambda fn, *a: self.loop.run_in_executor(self.apps_pool, fn, *a)  # COM-ready thread
         try:
-            if t == "open":
+            if t == "notify":  # the phone's switch: Windows notifications on or off (kept in config.json)
+                if "on" in msg:
+                    self.notify_on = bool(msg["on"])
+                    self.cfg["notify"] = self.notify_on
+                    try:
+                        CONFIG_FILE.write_text(json.dumps(self.cfg, indent=2))
+                    except OSError:
+                        pass
+                reply({"notify": self.notify_on})
+            elif t == "open":
                 ok = share.open_url(str(msg.get("url", "")))
                 log.info("Opened a link from the phone via %s" if ok else "Refused a link (not http/https) via %s", via)
                 reply({"opened": ok})
@@ -615,6 +629,8 @@ class Agent:
                 ok = await run(share.set_clipboard, text)
                 log.info("Put %d characters on the clipboard via %s", len(text), via)
                 reply({"clipped": ok})
+                if ok:  # the text itself isn't shown: it may be a password
+                    self.toast("Copied from your phone", f"{len(text):,} characters are on the clipboard. Press Ctrl+V to paste.", tag="clip")
             elif t == "getclip":
                 reply({"clip": await run(share.get_clipboard)})
             elif t == "np":
@@ -650,6 +666,27 @@ class Agent:
 
     # -- bulk lane: a reliable data channel for big things (files from the phone,
     #    screen preview frames to it), so they never hold up clicks and keys
+    # -- Windows notifications for things that arrived from the phone
+    def toast(self, title: str, body: str, folder: str = "", tag: str = ""):
+        if self.notify_on:
+            notify.show(title, body, folder, tag)
+
+    def file_arrived(self, path):
+        """Files often come in a batch: one notification once they stop arriving for 2 s."""
+        self.rx_batch.append(path.name)
+        if self.rx_batch_timer is not None:
+            self.rx_batch_timer.cancel()
+        self.rx_batch_timer = self.loop.call_later(2.0, self._files_done)
+
+    def _files_done(self):
+        names, self.rx_batch, self.rx_batch_timer = self.rx_batch, [], None
+        if not names:
+            return
+        photo = all(n.lower().rsplit(".", 1)[-1] in ("jpg", "jpeg", "png", "heic", "heif", "webp", "gif") for n in names)
+        what = ("Photo" if photo else "File") if len(names) == 1 else f"{len(names)} {'photos' if photo else 'files'}"
+        body = (names[0] if len(names) == 1 else ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else ""))
+        self.toast(f"{what} from your phone", f"{body}\nSaved in Downloads › Phone Remote.", folder=str(share.DOWNLOADS), tag="files")
+
     def bulk_lane(self, channel):
         rx = share.Receiver(log)
         framer = screen.Framer()  # remembers the last preview frame, to skip unchanged ones
@@ -703,8 +740,10 @@ class Agent:
                             raise IOError("Couldn't reach the laptop's clipboard.")
                         log.info("Put an image on the clipboard (%d KB)", len(data) // 1024)
                         send({"t": "fd", "id": m["id"], "clipped": True})
+                        self.toast("Image from your phone", "It's on the clipboard. Press Ctrl+V to paste.", tag="clip")
                     elif path:
                         send({"t": "fd", "id": m["id"], "name": path.name, "path": str(path)})
+                        self.file_arrived(path)
                 elif t == "fx":
                     rx.abort()
                 elif t == "shot":

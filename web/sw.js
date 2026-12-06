@@ -1,7 +1,7 @@
 // Phone Remote service worker: makes the app installable and lets it open
 // instantly (and offline). The page itself is fetched fresh when online so
 // updates arrive on the next launch; libraries and icons come from the cache.
-const CACHE = 'phone-remote-v18';
+const CACHE = 'phone-remote-v19';
 const KEEP = [CACHE, 'pr-art'];  // pr-art: Now playing covers, managed by the page
 const SHELL = [
   '/',
@@ -98,9 +98,11 @@ self.addEventListener('push', e => {
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
+  const want = (e.notification.data && e.notification.data.url) || '/drop/'; // Drop's or the remote's
+  const isDrop = want.startsWith('/drop');
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    const open = list.find(c => new URL(c.url).pathname.startsWith('/drop'));
-    return open ? open.focus() : self.clients.openWindow('/drop/');
+    const open = list.find(c => new URL(c.url).pathname.startsWith('/drop') === isDrop);
+    return open ? open.focus() : self.clients.openWindow(want);
   }));
 });
 

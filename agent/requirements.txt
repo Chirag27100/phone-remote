@@ -7,6 +7,8 @@ pillow>=10  # screen preview frames, artwork
 pycaw>=20240210  # speaker volume for the Media tab
 winrt-Windows.Media.Control>=2.0  # "now playing" from Windows' media sessions (brings winrt-runtime)
 winrt-Windows.Storage.Streams>=2.0  # reads the artwork; imported directly by media.py
+winrt-Windows.UI.Notifications>=2.0  # Windows notifications (agent/notify.py)
+winrt-Windows.Data.Xml.Dom>=2.0  # builds those notifications
 # aiortc's DTLS handshake hangs with OpenSSL 4 (bundled from cryptography 46 on),
 # which silently breaks the direct link. Stay on the OpenSSL 3 line.
 cryptography>=44,<46
