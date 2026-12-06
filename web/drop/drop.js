@@ -538,6 +538,7 @@ function decline(x) {
   setState(x, 'declined');
 }
 async function accept(x, sdp) {
+  askPersist();
   const f = friends[x.fid];
   if (!f) return;
   closePc(x);
@@ -576,6 +577,7 @@ async function accept(x, sdp) {
           // What actually arrived (read from our own copy, not what the sender said)
           try { const got = await filesOf(x); for (let i = 0; i < got.length; i++) x.meta[i].fmt = await sniff(got[i]); } catch (err) {}
           setState(x, 'done', 'Received and checked.');
+          rememberReceived(x).catch(() => {});
           buzz();
           setTimeout(() => closePc(x), 1500);
         }
@@ -629,7 +631,43 @@ const store = (() => {
     },
   };
 })();
-async function dropFiles(x) { if (x.dir === 'in') for (let i = 0; i < x.meta.length; i++) store.remove(x.xid + '-' + i).catch(() => {}); }
+async function dropFiles(x) {
+  if (x.dir !== 'in') return;
+  for (let i = 0; i < x.meta.length; i++) store.remove(x.xid + '-' + i).catch(() => {});
+  forgetReceived(x.xid);
+}
+// Received transfers are remembered (names, sizes, who from) until saved and cleared, so they're
+// still listed after the page reloads or the phone restarts. Kept for 7 days.
+const KEEP_RECEIVED = 7 * 24 * 60 * 60 * 1000;
+async function rememberReceived(x) {
+  const list = ((await idb.get('received')) || []).filter(r => r.xid !== x.xid);
+  list.push({ xid: x.xid, fid: x.fid, from: (friends[x.fid] || {}).name || 'Someone', meta: x.meta, total: x.total, at: Date.now() });
+  await idb.set('received', list.slice(-100));
+}
+async function forgetReceived(xid) {
+  const list = (await idb.get('received')) || [];
+  await idb.set('received', list.filter(r => r.xid !== xid));
+}
+// On start: list what's still there; delete only unfinished leftovers and anything older than 7 days
+async function restoreReceived() {
+  let names = [];
+  try { names = await store.list(); } catch (e) { return; }
+  const have = new Set(names);
+  const list = ((await idb.get('received')) || []).filter(r => Date.now() - r.at < KEEP_RECEIVED);
+  const kept = [];
+  for (const r of list) {
+    if (!r.meta.every((m, i) => have.has(r.xid + '-' + i))) continue; // its files are gone
+    kept.push(r);
+    if (!xfers.has(r.xid)) {
+      xfers.set(r.xid, { xid: r.xid, dir: 'in', fid: r.fid, fromName: r.from, meta: r.meta, total: r.total, done: r.total,
+        state: 'done', note: 'Received earlier. Save it before clearing.', at: r.at, speed: 0, got: [], fi: 0 });
+    }
+  }
+  await idb.set('received', kept);
+  const keep = new Set(kept.flatMap(r => r.meta.map((m, i) => r.xid + '-' + i)));
+  for (const n of names) if (!keep.has(n) && !n.startsWith('.')) store.remove(n).catch(() => {});
+  render();
+}
 async function filesOf(x) { return Promise.all(x.meta.map((m, i) => store.file(x.xid + '-' + i, m.name, m.type))); }
 // Is the service worker that can stream saves in charge yet? Right after an update the old one
 // may still be, and it would send the save to the server ("Page not found"). The new one answers
@@ -647,7 +685,7 @@ async function streamReady() {
 if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', () => { streamOk = false; });
 async function saveAll(x, share) {
   try {
-    if (!share && await streamReady()) {
+    if (!share && !isAndroid && !isIOS && await streamReady()) {
       // Streamed by the service worker straight from storage: works for any size
       for (let i = 0; i < x.meta.length; i++) {
         const m = x.meta[i];
@@ -660,10 +698,15 @@ async function saveAll(x, share) {
       for (const fl of files) { await download(fl); await sleep(600); }
     }
     if (isAndroid) toast('Saved. Gallery and Google Photos show them in the Download album.');
-  } catch (e) { if (e.name !== 'AbortError') toast("Couldn't open the files: " + e.message); }
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+    toast(e.name === 'NotFoundError'
+      ? 'These files are no longer on this phone (the browser cleared its storage). Ask them to send them again.'
+      : "Couldn't open the files: " + e.message);
+  }
 }
-// Fallback when the service worker isn't running yet. Chrome on Android can refuse to download a
-// file read straight from the browser's private storage, so it gets an in-memory copy (up to 700 MB).
+// Phones (and laptops before the service worker runs): a direct link to the file. Up to 700 MB it is
+// an in-memory copy; bigger files link to the stored file itself.
 async function download(file) {
   let blob = file;
   const type = file.type || 'application/octet-stream';
@@ -865,7 +908,7 @@ function progress(x, c) {
   if (st) { const t = statusText(x); if (st.textContent !== t) st.textContent = t; }
 }
 function card(x) {
-  const f = friends[x.fid] || { name: 'Someone' };
+  const f = friends[x.fid] || { name: x.fromName || 'Someone' };
   const c = el('div', 'xfer ' + x.state);
   const head = el('div', 'x-head');
   head.append(el('b', '', x.dir === 'out' ? `To ${f.name}` : `From ${f.name}`),
@@ -1021,9 +1064,31 @@ async function openScanner() {
 $('scanBtn').addEventListener('click', openScanner);
 $('scanClose').addEventListener('click', stopScanner);
 
+// Storage protection: without it, the phone may wipe Drop (friends, received files) when space runs low
+let persisted = null;
+async function askPersist() {
+  try {
+    if (!navigator.storage) return;
+    persisted = await navigator.storage.persisted();
+    if (!persisted && navigator.storage.persist) persisted = await navigator.storage.persist();
+  } catch (e) {}
+  renderStorage();
+}
+async function renderStorage() {
+  const elx = $('storageText');
+  if (!elx) return;
+  let room = '';
+  try { const e = await navigator.storage.estimate(); if (e.quota) room = ` Drop can use about ${fmtSize(Math.max(0, e.quota - e.usage))} more here.`; } catch (e) {}
+  elx.textContent = (persisted
+    ? 'Protected: the phone won\u2019t clear Drop\u2019s friends and received files to free up space.'
+    : (isIOS ? 'Not protected yet. Add Drop to your Home Screen and open it from there, so iOS keeps its data.'
+      : 'Not protected: when the phone is low on space it may clear Drop\u2019s friends and received files. Install Drop (\u22ee \u2192 Add to Home screen) and turn on notifications, then reopen it.'))
+    + room;
+}
+
 // Settings sheet
 const settingsSheet = $('settingsSheet');
-$('settingsBtn').addEventListener('click', () => { render(); renderPush(); if (settingsSheet.showModal) settingsSheet.showModal(); else settingsSheet.setAttribute('open', ''); });
+$('settingsBtn').addEventListener('click', () => { render(); renderPush(); askPersist(); if (settingsSheet.showModal) settingsSheet.showModal(); else settingsSheet.setAttribute('open', ''); });
 $('settingsClose').addEventListener('click', () => settingsSheet.close());
 settingsSheet.addEventListener('click', e => { if (e.target === settingsSheet) settingsSheet.close(); });
 
@@ -1057,9 +1122,9 @@ async function start() {
   }
   $('main').hidden = false;
   if (!(await store.usable())) toast("This browser can't keep received files (private window?). You can still send.");
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  // Leftovers from an earlier visit that were never saved
-  store.list().then(names => names.forEach(n => store.remove(n).catch(() => {}))).catch(() => {});
+  askPersist();
+  // Received files from an earlier visit stay listed until you save and clear them
+  restoreReceived().catch(() => {});
   connectRelay();
   render();
   refreshPush().then(() => { announce(); leavePushAddress(); });
