@@ -1,7 +1,7 @@
 // Phone Remote service worker: makes the app installable and lets it open
 // instantly (and offline). The page itself is fetched fresh when online so
 // updates arrive on the next launch; libraries and icons come from the cache.
-const CACHE = 'phone-remote-v17';
+const CACHE = 'phone-remote-v18';
 const KEEP = [CACHE, 'pr-art'];  // pr-art: Now playing covers, managed by the page
 const SHELL = [
   '/',
@@ -35,6 +35,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   const path = url.pathname;
   if (path.startsWith('/download/')) return; // the laptop app zip: always the latest, never cached here
+  if (path.startsWith('/drop/save/')) { e.respondWith(saveFromStorage(url)); return; }
   // Pages: network first (fresh code), cache when offline. The remote and Drop are separate pages.
   if (req.mode === 'navigate') {
     const page = path.startsWith('/drop') ? '/drop/' : '/';
@@ -102,3 +103,26 @@ self.addEventListener('notificationclick', e => {
     return open ? open.focus() : self.clients.openWindow('/drop/');
   }));
 });
+
+// ---- Drop: save a received file of any size ----
+// The file streams straight from the browser's private storage into the browser's Downloads, so
+// nothing has to fit in memory (and Chrome on Android downloads it like any other file).
+// Anything wrong answers 204, which leaves the Drop page where it is.
+async function saveFromStorage(url) {
+  try {
+    const name = decodeURIComponent(url.pathname.slice('/drop/save/'.length));
+    if (!/^[A-Za-z0-9_-]+-\d+$/.test(name)) return new Response(null, { status: 204 });
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('drop');
+    const file = await (await dir.getFileHandle(name)).getFile();
+    const real = (url.searchParams.get('name') || 'file').replace(/[\r\n"\\]/g, '_').slice(0, 180);
+    const type = /^[\w.+-]+\/[\w.+-]+$/.test(url.searchParams.get('type') || '') ? url.searchParams.get('type') : 'application/octet-stream';
+    return new Response(file.stream(), { headers: {
+      'Content-Type': type,
+      'Content-Length': String(file.size),
+      'Content-Disposition': `attachment; filename="${real.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(real)}`,
+      'Cache-Control': 'no-store',
+    } });
+  } catch (e) {
+    return new Response(null, { status: 204 });
+  }
+}

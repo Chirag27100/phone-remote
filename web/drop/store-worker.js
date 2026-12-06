@@ -41,6 +41,6 @@ self.onmessage = async e => {
     }
     self.postMessage({ rid, ok: true, out });
   } catch (err) {
-    self.postMessage({ rid, ok: false, err: String((err && err.message) || err) });
+    self.postMessage({ rid, ok: false, err: ((err && err.name) ? err.name + ': ' : '') + String((err && err.message) || err) });
   }
 };

@@ -366,7 +366,7 @@ async function startSend(f, fileList) {
   if (!files.length) return;
   const fmts = await Promise.all(files.map(sniff));
   const x = { xid: rand(12), dir: 'out', fid: f.id, files, meta: files.map((fl, i) => ({ name: fl.name, size: fl.size, type: fl.type, fmt: fmts[i] })),
-    total: files.reduce((a, fl) => a + fl.size, 0), done: 0, digests: files.map(() => []), at: Date.now(), speed: 0 };
+    total: files.reduce((a, fl) => a + fl.size, 0), done: 0, chain: files.map(() => new Map()), at: Date.now(), speed: 0 };
   xfers.set(x.xid, x);
   sendOffer(x);
 }
@@ -438,11 +438,13 @@ async function pump(x, ch) {
   for (let fi = fi0; fi < x.files.length; fi++) {
     const file = x.files[fi], n = chunksOf(file.size);
     const start = fi === fi0 ? ci0 : 0;
+    let state = await chainAt(x, fi, start);
     ch.send(JSON.stringify({ t: 'file', fi, n, from: start }));
     for (let ci = start; ci < n; ci++) {
       if (ch.readyState !== 'open' || x.ch !== ch) return;
       const plain = await file.slice(ci * CHUNK, Math.min(file.size, (ci + 1) * CHUNK)).arrayBuffer();
-      if (!x.digests[fi][ci]) x.digests[fi][ci] = new Uint8Array(await crypto.subtle.digest('SHA-256', plain));
+      remember(x.chain[fi], ci, state);
+      state = await chainStep(state, plain);
       const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce(fi, ci), additionalData: aad(x.xid, fi, ci, n) }, key, plain);
       await drained(ch);
       if (ch.readyState !== 'open' || x.ch !== ch) return;
@@ -451,19 +453,34 @@ async function pump(x, ch) {
       const now = performance.now();
       if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; render(); }
     }
-    ch.send(JSON.stringify({ t: 'end', fi, root: b64u(await rootOf(x.digests[fi], n, file)) }));
+    ch.send(JSON.stringify({ t: 'end', fi, root: b64u(state) }));
   }
   ch.send(JSON.stringify({ t: 'fin' }));
   setState(x, 'sending', 'Finishing…');
 }
-// SHA-256 over the SHA-256 of every piece (works for files too big to hash in one go)
-async function rootOf(digests, n, file) {
-  const all = new Uint8Array(n * 32);
-  for (let ci = 0; ci < n; ci++) {
-    if (!digests[ci]) digests[ci] = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.slice(ci * CHUNK, Math.min(file.size, (ci + 1) * CHUNK)).arrayBuffer()));
-    all.set(digests[ci], ci * 32);
-  }
-  return crypto.subtle.digest('SHA-256', all);
+// Each file's check is a running SHA-256 chain: state = SHA-256(state + SHA-256(piece)), starting
+// from 32 zero bytes. It uses the same tiny memory for a 10 KB photo and a 100 GB video.
+const CHAIN0 = new Uint8Array(32);
+async function chainStep(state, plain) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', plain));
+  const both = new Uint8Array(64); both.set(state); both.set(d, 32);
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', both));
+}
+// The sender remembers the chain before each recent piece, so it can pick up where a dropped
+// link stopped (pieces in flight are sent again); older ones are recomputed from the file.
+const KEEP_STATES = 4096;
+function remember(map, ci, state) {
+  map.set(ci, state);
+  if (map.size > KEEP_STATES) map.delete(map.keys().next().value);
+}
+async function chainAt(x, fi, ci) {
+  if (ci === 0) return CHAIN0;
+  const known = x.chain[fi].get(ci);
+  if (known) return known;
+  const file = x.files[fi];
+  let state = CHAIN0;
+  for (let i = 0; i < ci; i++) state = await chainStep(state, await file.slice(i * CHUNK, Math.min(file.size, (i + 1) * CHUNK)).arrayBuffer());
+  return state;
 }
 
 // ---- receiving
@@ -479,10 +496,16 @@ function onOffer(f, m) {
   const meta = m.files.slice(0, 5000).map(o => ({ name: cleanFile(o.name), size: Math.max(0, Number(o.size) || 0), type: String(o.type || '').slice(0, 100),
     fmt: String(o.fmt || '').slice(0, 40) }));
   x = { xid: m.xid, dir: 'in', fid: f.id, meta, total: meta.reduce((a, o) => a + o.size, 0), done: 0, sdp: m.sdp,
-    got: meta.map(() => ({ ci: 0, digests: [], ok: null })), fi: 0, at: Date.now(), speed: 0 };
+    got: meta.map(() => ({ ci: 0, state: CHAIN0, ok: null })), fi: 0, at: Date.now(), speed: 0 };
   xfers.set(x.xid, x);
   setState(x, 'asked');
   buzz();
+  // Will it fit? The browser only lets a site use part of the phone's free space.
+  if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(e => {
+    const free = (e.quota || 0) - (e.usage || 0);
+    if (e.quota && free < x.total * 1.05 && x.state === 'asked')
+      setState(x, 'asked', `Needs ${fmtSize(x.total)}; this browser lets Drop use about ${fmtSize(Math.max(0, free))} here. Free up space first, or ask for fewer files.`);
+  }).catch(() => {});
 }
 const cleanFile = s => (String(s || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'file').slice(0, 180);
 function decline(x) {
@@ -521,11 +544,8 @@ async function accept(x, sdp) {
           const g = x.got[m.fi];
           if (!g || g.ok) return;
           await store.close(x.xid + '-' + m.fi);
-          const all = new Uint8Array(g.digests.length * 32);
-          g.digests.forEach((d, i) => all.set(d, i * 32));
-          g.ok = g.ci === cur.n && b64u(await crypto.subtle.digest('SHA-256', all)) === m.root;
-          if (!g.ok) return fail(`${x.meta[m.fi].name} failed its SHA-256 check.`);
-          g.digests = [];
+          g.ok = g.ci === cur.n && b64u(g.state) === m.root;
+          if (!g.ok) return fail(`${x.meta[m.fi].name} failed its SHA-256 check. If the other phone hasn't reopened Drop since an update, both should reopen it.`);
         } else if (m.t === 'fin') {
           if (x.got.some(g => !g.ok)) return fail('Some files are missing.');
           ch.send(JSON.stringify({ t: 'ok' }));
@@ -545,13 +565,16 @@ async function accept(x, sdp) {
       } catch (err) { return fail('A piece failed its security check, so the transfer stopped.'); }
       // Hash and count before handing the piece to the storage worker (that moves its memory away)
       const len = plain.byteLength;
-      g.digests[g.ci] = new Uint8Array(await crypto.subtle.digest('SHA-256', plain));
+      const next = await chainStep(g.state, plain);
       await store.write(x.xid + '-' + cur.fi, g.ci * CHUNK, plain);
+      g.state = next;
       g.ci++;
       x.done += len;
       const now = performance.now();
       if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; render(); }
-    }).catch(err => fail('Saving failed: ' + err.message)); };
+    }).catch(err => fail(/quota|space/i.test(`${err.name} ${err.message}`)
+      ? "This phone ran out of space for Drop (the browser's storage limit). Free up space and try again."
+      : 'Saving failed: ' + err.message)); };
   };
   try { await pc.setRemoteDescription({ type: 'offer', sdp }); } catch (e) { return setState(x, 'failed', 'Could not read the connection details.'); }
   await pc.setLocalDescription(await pc.createAnswer());
@@ -586,16 +609,32 @@ async function dropFiles(x) { if (x.dir === 'in') for (let i = 0; i < x.meta.len
 async function filesOf(x) { return Promise.all(x.meta.map((m, i) => store.file(x.xid + '-' + i, m.name, m.type))); }
 async function saveAll(x, share) {
   try {
-    const files = await filesOf(x);
-    if (share && navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); return; }
-    for (const fl of files) { download(fl); await sleep(400); }
+    if (!share && navigator.serviceWorker && navigator.serviceWorker.controller) {
+      // Streamed by the service worker straight from storage: works for any size
+      for (let i = 0; i < x.meta.length; i++) {
+        const m = x.meta[i];
+        location.assign(`/drop/save/${x.xid}-${i}?name=${encodeURIComponent(m.name)}&type=${encodeURIComponent(m.type || '')}`);
+        await sleep(900);
+      }
+    } else {
+      const files = await filesOf(x);
+      if (share && navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); return; }
+      for (const fl of files) { await download(fl); await sleep(600); }
+    }
     if (isAndroid) toast('Saved. Gallery and Google Photos show them in the Download album.');
   } catch (e) { if (e.name !== 'AbortError') toast("Couldn't open the files: " + e.message); }
 }
-function download(file) {
-  const a = el('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+// Fallback when the service worker isn't running yet. Chrome on Android can refuse to download a
+// file read straight from the browser's private storage, so it gets an in-memory copy (up to 700 MB).
+async function download(file) {
+  let blob = file;
+  const type = file.type || 'application/octet-stream';
+  if (file.size <= 700 * 1048576) {
+    try { blob = new Blob([await file.arrayBuffer()], { type }); } catch (e) { blob = file; }
+  }
+  const a = el('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.rel = 'noopener';
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 5 * 60 * 1000);
 }
 
 // ---------------------------------------------------------------- notifications
@@ -622,18 +661,28 @@ async function serverKey() {
 }
 const keyOf = sub => sub && sub.options && sub.options.applicationServerKey ? b64u(sub.options.applicationServerKey) : '';
 // On start: pick up this device's subscription (made again if the site's key changed)
+let pushError = null; // why the phone gave no push address (shown to the user)
 async function refreshPush() {
-  myPush = null;
+  myPush = null; pushError = null;
   if (!pushSupported() || Notification.permission !== 'granted') return renderPush();
   try {
     const reg = await Promise.race([navigator.serviceWorker.ready, sleep(6000).then(() => null)]);
     if (!reg) throw new Error('the app is still loading; try again in a moment');
     let sub = await reg.pushManager.getSubscription();
-    const key = await serverKey().catch(() => '');
-    if (sub && key && keyOf(sub) && keyOf(sub) !== key) { await sub.unsubscribe(); sub = null; }
-    if (!sub && key) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) });
+    const key = await serverKey();
+    if (sub && keyOf(sub) && keyOf(sub) !== key) { await sub.unsubscribe(); sub = null; }
+    if (!sub) {
+      try { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) }); }
+      catch (e) { // a stale subscription can block a new one: clear it and try once more
+        const old = await reg.pushManager.getSubscription();
+        if (!old) throw e;
+        await old.unsubscribe();
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) });
+      }
+    }
     myPush = sub ? validPush(sub.toJSON()) : null;
-  } catch (e) { myPush = null; }
+    if (!myPush) throw new Error('The browser returned an empty push address.');
+  } catch (e) { myPush = null; pushError = e; }
   renderPush();
   leavePushAddress();
 }
@@ -642,12 +691,24 @@ async function enablePush() {
     if ((await Notification.requestPermission()) !== 'granted') { toast('Notifications were not allowed.'); return renderPush(); }
     await serverKey(); // says plainly if the site's push keys aren't set up yet
     await refreshPush();
-    if (!myPush) throw new Error('the phone gave no push address');
+    if (!myPush) throw new Error(pushHelp(pushError));
     announce(); // tell friends straight away
     const r = await ping(myPush, 'test', 0);
     toast(r.ok ? 'Notifications are on. A test notification is on its way.' : 'Notifications are on, but the test ping failed.');
   } catch (e) { toast("Couldn't turn on notifications: " + e.message); }
   renderPush();
+}
+// Turn a subscribe failure into what to do about it
+function pushHelp(e) {
+  const name = (e && e.name) || '', msg = String((e && e.message) || '');
+  if (name === 'NotAllowedError') return 'notifications are blocked for this site. Allow them in the browser or phone settings.';
+  if (name === 'AbortError' || /push service|registration failed/i.test(msg)) {
+    if (isAndroid) return "this browser couldn't reach its push service. Use Chrome (or Samsung Internet) with Google Play services on. "
+      + "In Brave: Settings → Privacy → turn on \"Use Google services for push messaging\". Phones without Google services (e.g. newer Huawei) can't receive these.";
+    return "this browser couldn't reach its push service. Try Chrome, Edge, Firefox or Safari.";
+  }
+  if (/loading/i.test(msg)) return 'the app is still starting. Wait a few seconds and tap Turn on again.';
+  return (msg || name || 'unknown error') + '. Close Drop completely, open it again and tap Turn on.';
 }
 function renderPush() {
   const card = $('notify'), btn = $('notifyBtn'), text = $('notifyText');
@@ -668,6 +729,9 @@ function renderPush() {
   } else if (Notification.permission === 'granted' && myPush) {
     text.textContent = 'On. Friends can ping you when they send files, even when Drop is closed.';
     btn.textContent = 'Test';
+  } else if (Notification.permission === 'granted' && pushError) {
+    text.textContent = "Couldn't turn on: " + pushHelp(pushError);
+    btn.textContent = 'Try again';
   } else {
     text.textContent = 'Get pinged when a friend sends you files, even when Drop is closed.';
     btn.textContent = 'Turn on';
@@ -798,7 +862,8 @@ function card(x) {
     } else if (isAndroid) { // downloads land in the Download album of Gallery and Google Photos
       btn('Save to Gallery', '', () => saveAll(x, false));
       if (canShare) btn('Share…', 'quiet', () => saveAll(x, true));
-      hint = 'Saved into the Download album (Gallery, or Google Photos → Library → On this device).';
+      hint = 'Saved into the Download album (Gallery, or Google Photos → Library → On this device).'
+        + (canShare ? ' If Chrome says it can’t download, tap Share… and pick Files or Gallery.' : '');
     } else {
       btn('Download', '', () => saveAll(x, false));
       if (canShare) btn('Share…', 'quiet', () => saveAll(x, true));
