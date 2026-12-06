@@ -56,6 +56,7 @@ const keyCache = new Map();
 async function loadMe() {
   me = await idb.get('me');
   friends = (await idb.get('friends')) || {};
+  links = ((await idb.get('links')) || []).filter(l => !l.used && l.until > Date.now());
 }
 async function makeMe(name) {
   const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
@@ -121,8 +122,8 @@ async function onRelay(payload) {
   let f = friends[env.f];
   let pub = f && f.pub;
   if (!f) {
-    // Only a "hello" from someone who just scanned our code may come from a stranger
-    if (!invite || typeof env.k !== 'string' || (await idOf(env.k)) !== env.f) return;
+    // Only a "hello" from someone with our code (on screen now) or a link we shared may come from a stranger
+    if ((!invite && !liveLinks().length) || typeof env.k !== 'string' || (await idOf(env.k)) !== env.f) return;
     pub = env.k;
   }
   let msg;
@@ -135,8 +136,14 @@ async function onRelay(payload) {
   seenMids.set(msg.mid, Date.now());
   if (seenMids.size > 2000) for (const [m, t] of seenMids) if (Date.now() - t > MAX_AGE) seenMids.delete(m);
 
-  if (!f) { // a stranger: must be a valid hello for the code we're showing right now
-    if (msg.t !== 'hello' || !invite || msg.token !== invite.token || Date.now() > invite.until) return;
+  if (!f) { // a stranger: must be a valid hello for the code on screen, or for a link we shared
+    if (msg.t !== 'hello') return;
+    const link = liveLinks().find(l => l.token === msg.token);
+    if (link) { // from a shared link: ask before adding (the link may have been forwarded)
+      if (!requests.has(env.f)) { requests.set(env.f, { id: env.f, name: cleanName(msg.name) || 'Someone', pub, token: link.token }); buzz(); render(); }
+      return;
+    }
+    if (!invite || msg.token !== invite.token || Date.now() > invite.until) return;
     f = friends[env.f] = { id: env.f, name: cleanName(msg.name) || 'Friend', pub, confirmed: true, added: Date.now() };
     await saveFriends();
     await signal(f, { t: 'welcome', name: me.name });
@@ -154,7 +161,7 @@ async function onRelay(payload) {
       await signal(f, { t: 'welcome', name: me.name });
       break;
     case 'welcome':
-      if (!f.confirmed) { f.confirmed = true; await saveFriends(); toast(`${f.name} added as a friend.`); }
+      if (!f.confirmed) { f.confirmed = true; delete f.hello; await saveFriends(); toast(`${f.name} added as a friend.`); }
       break;
     case 'here': signal(f, { t: 'hereAck', name: me.name }); retryWaiting(f.id); break;
     case 'hereAck': retryWaiting(f.id); break;
@@ -172,14 +179,47 @@ async function onRelay(payload) {
 // Presence: tell friends we're here (they answer), and again every 25 s while open
 function announce() {
   if (!relayUp || document.hidden) return;
-  for (const f of Object.values(friends)) signal(f, { t: 'here', name: me.name });
+  for (const f of Object.values(friends)) {
+    if (!f.confirmed && f.hello) { // we used their code or link: ask again until they accept
+      if (f.hello.until > Date.now()) signal(f, { t: 'hello', token: f.hello.token, name: me.name }, true);
+      continue;
+    }
+    signal(f, { t: 'here', name: me.name });
+  }
 }
 setInterval(announce, 25000);
 const online = id => Date.now() - (seen.get(id) || 0) < 60000;
 
 // ---------------------------------------------------------------- adding friends (QR)
-let invite = null; // { token, until } while our code is on screen
-const inviteUrl = () => `${location.origin}/drop/#add=` + b64u(enc.encode(JSON.stringify({ i: me.id, p: me.pub, n: me.name, t: invite.token })));
+let invite = null; // { token, until } while our code is on screen: whoever scans it is added straight away
+let links = [];     // shared links: { token, until, used }. Each works once, for 24 hours, and asks us first
+const requests = new Map(); // id -> { id, name, pub, token }: people who used a link, waiting for our yes
+const LINK_LIFE = 24 * 60 * 60 * 1000;
+const liveLinks = () => links.filter(l => !l.used && l.until > Date.now());
+const saveLinks = () => idb.set('links', links.filter(l => l.until > Date.now()));
+const inviteUrl = (token = invite.token, until) => `${location.origin}/drop/#add=` +
+  b64u(enc.encode(JSON.stringify({ i: me.id, p: me.pub, n: me.name, t: token, ...(until ? { e: until } : {}) })));
+async function newLink() {
+  const l = { token: rand(12), until: Date.now() + LINK_LIFE, used: false };
+  links.push(l);
+  await saveLinks();
+  return inviteUrl(l.token, l.until);
+}
+async function answerRequest(r, yes) {
+  requests.delete(r.id);
+  const l = links.find(x => x.token === r.token);
+  if (l) l.used = true; // a link adds one friend at most
+  for (const [id, o] of requests) if (o.token === r.token) requests.delete(id);
+  await saveLinks();
+  if (yes) {
+    const f = friends[r.id] = { id: r.id, name: r.name, pub: r.pub, confirmed: true, added: Date.now() };
+    await saveFriends();
+    await signal(f, { t: 'welcome', name: me.name });
+    seen.set(f.id, Date.now());
+    toast(`${f.name} added as a friend.`);
+  }
+  render();
+}
 
 function parseInvite(text) {
   const m = /#add=([A-Za-z0-9_-]+)/.exec(String(text || ''));
@@ -195,13 +235,17 @@ async function useInvite(o) {
   if (o.i === me.id) { toast("That's this phone's own code."); return; }
   if ((await idOf(o.p)) !== o.i) { toast("That code isn't valid."); return; }
   if (friends[o.i] && friends[o.i].confirmed) { toast(`${friends[o.i].name} is already a friend.`); return; }
-  const f = friends[o.i] = { id: o.i, name: cleanName(o.n) || 'Friend', pub: o.p, confirmed: false, added: Date.now() };
+  const isLink = typeof o.e === 'number';
+  if (isLink && o.e < Date.now()) { toast('That link has expired. Ask for a new one.'); return; }
+  // Keep asking until they accept: a live code is good for 10 minutes, a shared link until it expires
+  const f = friends[o.i] = { id: o.i, name: cleanName(o.n) || 'Friend', pub: o.p, confirmed: false, added: Date.now(),
+    hello: { token: o.t, until: isLink ? o.e : Date.now() + 10 * 60 * 1000, link: isLink } };
   await saveFriends();
   render();
-  toast(`Adding ${f.name}…`);
+  toast(isLink ? `Request sent to ${f.name}. You'll be added when they open Drop and accept.` : `Adding ${f.name}…`);
   for (let i = 0; i < 20 && !relayUp; i++) await sleep(250);
   await signal(f, { t: 'hello', token: o.t, name: me.name }, true);
-  setTimeout(() => {
+  if (!isLink) setTimeout(() => {
     if (friends[o.i] && !friends[o.i].confirmed) toast(`${f.name}'s phone didn't answer. Ask them to keep their code on screen, then scan it again.`);
   }, 15000);
 }
@@ -470,14 +514,31 @@ function render() {
   // friends: rebuilt only when something about them changed (a rebuild under a finger loses the tap)
   const list = $('friends');
   const fs = Object.values(friends).sort((a, b) => a.name.localeCompare(b.name));
-  $('noFriends').hidden = fs.length > 0;
-  const fsig = JSON.stringify(fs.map(f => [f.id, f.name, f.confirmed, online(f.id)]));
-  if (fsig !== friendsSig) { friendsSig = fsig; list.textContent = ''; } else fs.length = 0;
+  $('noFriends').hidden = fs.length > 0 || requests.size > 0;
+  const fsig = JSON.stringify([fs.map(f => [f.id, f.name, f.confirmed, online(f.id)]), [...requests.keys()]]);
+  if (fsig !== friendsSig) {
+    friendsSig = fsig; list.textContent = '';
+    // People who opened one of our shared links: add them only if we say so
+    for (const r of requests.values()) {
+      const li = el('li', 'friend request');
+      const info = el('div', 'who');
+      info.append(el('b', '', r.name), el('small', '', 'Wants to be your friend (used your shared link)'));
+      const yes = el('button', 'btn', 'Add'), no = el('button', 'btn quiet', 'Ignore');
+      yes.addEventListener('click', () => answerRequest(r, true));
+      no.addEventListener('click', () => answerRequest(r, false));
+      li.append(el('span', 'dot on'), info, yes, no);
+      list.append(li);
+    }
+  } else fs.length = 0;
   for (const f of fs) {
     const li = el('li', 'friend');
     const dot = el('span', 'dot ' + (online(f.id) ? 'on' : ''));
     const info = el('div', 'who');
-    info.append(el('b', '', f.name), el('small', '', !f.confirmed ? 'Waiting for them to confirm…' : online(f.id) ? 'Has Drop open' : 'Not open right now'));
+    const until = f.hello && new Date(f.hello.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    const pending = !f.hello ? 'Waiting for them to confirm…'
+      : f.hello.until < Date.now() ? 'The link expired. Ask them for a new one.'
+      : f.hello.link ? `Waiting for them to open Drop and accept (until ${until})` : 'Waiting for them to confirm…';
+    info.append(el('b', '', f.name), el('small', '', !f.confirmed ? pending : online(f.id) ? 'Has Drop open' : 'Not open right now'));
     const send = el('button', 'btn', 'Send');
     send.disabled = !f.confirmed;
     send.addEventListener('click', () => { pickFor = f.id; $('pick').value = ''; $('pick').click(); });
@@ -587,8 +648,13 @@ $('addBtn').addEventListener('click', openAdd);
 $('addClose').addEventListener('click', closeAdd);
 addSheet.addEventListener('close', () => { invite = null; stopScanner(); });
 $('copyInvite').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(inviteUrl()); toast('Link copied. It works for 10 minutes while this code is open.'); }
-  catch (e) { toast("Couldn't copy. Let them scan the code instead."); }
+  const url = await newLink();
+  const note = 'Works once, for 24 hours. You can close Drop: when they open the link, you\'ll be asked to add them next time you open Drop.';
+  try {
+    if (navigator.share) { await navigator.share({ title: `Add ${me.name} on Drop`, url }); toast(note); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); toast('Link copied. ' + note); }
+  catch (e) { toast("Couldn't copy the link. Let them scan the code instead."); }
 });
 
 // QR scanner (BarcodeDetector where available, else jsQR, like the remote)
@@ -679,5 +745,5 @@ async function start() {
 window.addEventListener('hashchange', () => { const inv = parseInvite(location.hash); if (inv && me) { history.replaceState(null, '', location.pathname); useInvite(inv); } });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 start();
-window.__drop = { xfers, friends: () => friends, me: () => me, send: (fid, files) => startSend(friends[fid], files), inviteUrl: () => (invite ? inviteUrl() : null) }; // for debugging in the console
+window.__drop = { xfers, friends: () => friends, me: () => me, send: (fid, files) => startSend(friends[fid], files), inviteUrl: () => (invite ? inviteUrl() : null), newLink, requests }; // for debugging in the console
 })();
