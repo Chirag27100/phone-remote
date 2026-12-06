@@ -607,9 +607,23 @@ const store = (() => {
 })();
 async function dropFiles(x) { if (x.dir === 'in') for (let i = 0; i < x.meta.length; i++) store.remove(x.xid + '-' + i).catch(() => {}); }
 async function filesOf(x) { return Promise.all(x.meta.map((m, i) => store.file(x.xid + '-' + i, m.name, m.type))); }
+// Is the service worker that can stream saves in charge yet? Right after an update the old one
+// may still be, and it would send the save to the server ("Page not found"). The new one answers
+// 204 for a file that doesn't exist; anything else means use the in-page download instead.
+let streamOk = false;
+async function streamReady() {
+  if (!navigator.serviceWorker || !navigator.serviceWorker.controller) return false;
+  if (streamOk) return true;
+  try {
+    const r = await fetch('/drop/save/probe-0?name=probe', { cache: 'no-store' });
+    streamOk = r.status === 204;
+  } catch (e) { streamOk = false; }
+  return streamOk;
+}
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', () => { streamOk = false; });
 async function saveAll(x, share) {
   try {
-    if (!share && navigator.serviceWorker && navigator.serviceWorker.controller) {
+    if (!share && await streamReady()) {
       // Streamed by the service worker straight from storage: works for any size
       for (let i = 0; i < x.meta.length; i++) {
         const m = x.meta[i];
