@@ -32,24 +32,6 @@ File transfer, screen preview and the game controller need the direct link.
 | Notifications | Settings: **Notifications on the laptop** (Windows notifications when text, an image or files from the phone arrive) and **Notifications on this device** ("Copied to the laptop", "3 photos saved on the laptop"). On iPhone the second needs the app on the Home Screen. |
 | ⏻ (top bar) | Lock, Sleep, Hibernate, Sign out, Restart, Shut down. Also Stay awake, a sleep timer, and on ASUS laptops the fan mode (Whisper, Standard, Performance). |
 
-## Drop: send photos and files to friends
-
-`/drop/` (<https://pocket-remote-cg.netlify.app/drop/>) is a separate page for sending full-quality photos, videos
-and files between any iPhone, Android phone or laptop. No laptop agent is needed.
-
-- **Add a friend once:** one of you opens Add friend and shows the code, the other taps Scan their code.
-- **Send:** tap Send next to a friend and pick files. They tap Accept. Both need Drop open, with the screen on.
-- **Fastest when together:** turn on Personal Hotspot on one phone and join it on the other (no mobile data used).
-  Far apart, any internet connection works when the networks allow a direct link (a relay for the rest is planned).
-- **Security:** each device has its own key pair (the private key can't leave the browser). Only paired friends can
-  reach you. Files go over a direct encrypted link, each 60 KB piece is also encrypted with AES-256-GCM under a key
-  only the two devices share, and every file is checked with SHA-256. Interrupted transfers resume.
-- **Folders:** on iPhone, zip them in the Files app first (long-press → Compress).
-- **Notifications:** tap **Turn on** under Notifications so friends can ping you ("Chirag wants to send you 3 files")
-  when your Drop is closed. On iPhone this needs Drop added to the Home Screen and opened from there. The ping goes
-  through `netlify/functions/ping.mjs`, which only sees a push address, a friend id and a count. One-time setup of
-  its keys: `node tools/setup-push.mjs` (stores them in the Netlify site settings), then deploy.
-
 ## Set up (Windows laptop)
 
 1. Install Python 3 from <https://www.python.org/downloads/>. Tick **Add python.exe to PATH**.

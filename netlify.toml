@@ -4,11 +4,6 @@
   # so new users can set up without access to the private repo.
   command = "python3 tools/build_download.py"
 
-# Drop notifications: netlify/functions/ping.mjs (its one dependency, web-push, is in package.json)
-[functions]
-  directory = "netlify/functions"
-  node_bundler = "esbuild"
-
 [[headers]]
   for = "/download/*"
   [headers.values]
@@ -42,17 +37,6 @@
   for = "/theme-boot.js"
   [headers.values]
     Cache-Control = "no-cache"
-
-# Drop (phone-to-phone sharing): its own files keep their names between versions
-[[headers]]
-  for = "/drop/*"
-  [headers.values]
-    Cache-Control = "no-cache"
-
-[[headers]]
-  for = "/drop/manifest.webmanifest"
-  [headers.values]
-    Content-Type = "application/manifest+json"
 
 # The service worker must always be re-checked so app updates reach installed copies
 [[headers]]

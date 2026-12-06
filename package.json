@@ -1,9 +1,0 @@
-{
-  "name": "phone-remote",
-  "private": true,
-  "description": "Netlify function dependencies (Drop notifications). The site itself has no build step for JavaScript.",
-  "dependencies": {
-    "@netlify/blobs": "^11.1.12",
-    "web-push": "^3.6.7"
-  }
-}
