@@ -588,6 +588,7 @@ async function refreshPush() {
 async function enablePush() {
   try {
     if ((await Notification.requestPermission()) !== 'granted') { toast('Notifications were not allowed.'); return renderPush(); }
+    await serverKey(); // says plainly if the site's push keys aren't set up yet
     await refreshPush();
     if (!myPush) throw new Error('the phone gave no push address');
     announce(); // tell friends straight away
