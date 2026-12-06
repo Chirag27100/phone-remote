@@ -42,8 +42,10 @@ export default async req => {
     webpush.setVapidDetails('https://pocket-remote-cg.netlify.app', pub, priv);
     await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }, payload,
       { TTL: 15 * 60, urgency: 'high' });
+    console.log('ping sent', host);
     return json({ ok: true });
   } catch (e) {
+    console.log('ping failed', host, e.statusCode || 0, String(e.body || e.message || '').slice(0, 200));
     // 404/410: that phone turned notifications off or reinstalled; the sender forgets the address
     return json({ ok: false, gone: e.statusCode === 404 || e.statusCode === 410, status: e.statusCode || 0 });
   }

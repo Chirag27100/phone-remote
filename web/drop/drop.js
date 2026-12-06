@@ -126,7 +126,11 @@ const seenMids = new Map();
 
 function connectRelay() {
   client = mqttLite.connect(BROKER, { clientId: 'pr-drop-' + rand(6), keepalive: 30, reconnectPeriod: 2000, connectTimeout: 10000 });
-  client.on('connect', () => { relayUp = true; client.subscribe(TOPIC(me.id)); announce(); render(); });
+  client.on('connect', () => {
+    relayUp = true;
+    client.subscribe(TOPIC(me.id));
+    announce(); render();
+  });
   client.on('close', () => { relayUp = false; render(); });
   client.on('offline', () => { relayUp = false; render(); });
   client.on('message', (topic, payload) => onRelay(payload).catch(() => {}));
@@ -135,6 +139,11 @@ function connectRelay() {
 // Encrypt a message for one friend and publish it to their inbox
 async function signal(f, msg, withPub = false) {
   if (!relayUp) return false;
+  client.publish(TOPIC(f.id), JSON.stringify(await seal(f, msg, withPub)));
+  return true;
+}
+// Encrypt a message so only friend f can read it (and knows it came from us)
+async function seal(f, msg, withPub = false) {
   const k = await pairKeys(f.id, f.pub);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   if (['here', 'hereAck', 'welcome'].includes(msg.t)) msg = { ...msg, push: myPush }; // so they can ping us later
@@ -142,9 +151,34 @@ async function signal(f, msg, withPub = false) {
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(`${me.id}>${f.id}`) }, k.sig, body);
   const env = { v: 1, f: me.id, n: b64u(iv), c: b64u(ct) };
   if (withPub) env.k = me.pub;
-  client.publish(TOPIC(f.id), JSON.stringify(env));
-  return true;
+  return env;
 }
+// The mailbox (/api/mailbox): leave our push address (or "none") for each friend, encrypted for
+// them alone, so they can ping us even if their Drop was closed when we turned notifications on.
+let leftFor = '';
+async function leavePushAddress(force = false) {
+  if (!me) return;
+  const fs = Object.values(friends).filter(f => f.confirmed);
+  const sig = JSON.stringify([myPush, fs.map(f => f.id).sort()]);
+  if (!force && sig === leftFor) return;
+  leftFor = sig;
+  for (const f of fs) {
+    try {
+      const env = await seal(f, { t: 'pushaddr', push: myPush });
+      await fetch('/api/mailbox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: f.id, from: me.id, env }) });
+    } catch (e) { leftFor = ''; } // try again next time
+  }
+}
+// Collect what friends left for us (their push addresses)
+async function collectMailbox() {
+  if (!me) return;
+  try {
+    const r = await fetch('/api/mailbox?to=' + encodeURIComponent(me.id), { cache: 'no-store' });
+    const { items } = await r.json();
+    for (const env of items || []) await onRelay(enc.encode(JSON.stringify(env))).catch(() => {});
+  } catch (e) { /* offline, or an older site without the mailbox */ }
+}
+setInterval(() => { if (!document.hidden) collectMailbox(); }, 5 * 60 * 1000);
 
 async function onRelay(payload) {
   let env;
@@ -163,7 +197,8 @@ async function onRelay(payload) {
     const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(env.n), additionalData: enc.encode(`${env.f}>${me.id}`) }, k.sig, unb64u(env.c));
     msg = JSON.parse(dec.decode(pt));
   } catch (e) { return; } // not for us, or tampered with
-  if (Math.abs(Date.now() - msg.ts) > MAX_AGE || seenMids.has(msg.mid)) return;
+  const stored = msg.t === 'pushaddr'; // left on the relay earlier: may be days old, that's fine
+  if ((!stored && Math.abs(Date.now() - msg.ts) > MAX_AGE) || seenMids.has(msg.mid)) return;
   seenMids.set(msg.mid, Date.now());
   if (seenMids.size > 2000) for (const [m, t] of seenMids) if (Date.now() - t > MAX_AGE) seenMids.delete(m);
 
@@ -178,17 +213,20 @@ async function onRelay(payload) {
     f = friends[env.f] = { id: env.f, name: cleanName(msg.name) || 'Friend', pub, confirmed: true, added: Date.now() };
     await saveFriends();
     await signal(f, { t: 'welcome', name: me.name });
+    leavePushAddress();
     seen.set(f.id, Date.now());
     toast(`${f.name} added as a friend.`);
     closeAdd(); render();
     return;
   }
-  seen.set(f.id, Date.now());
+  if (!stored) seen.set(f.id, Date.now()); // a stored address says nothing about them being online now
   if (msg.name && cleanName(msg.name) && cleanName(msg.name) !== f.name) { f.name = cleanName(msg.name); saveFriends(); }
-  if ('push' in msg) { // their push address (or null: notifications off)
+  if ('push' in msg && (msg.ts || 0) >= (f.pushAt || 0)) { // their push address (or null: notifications off), newest wins
     const p = validPush(msg.push);
-    if (JSON.stringify(p) !== JSON.stringify(f.push || null)) { if (p) f.push = p; else delete f.push; saveFriends(); }
+    f.pushAt = msg.ts || Date.now();
+    if (JSON.stringify(p) !== JSON.stringify(f.push || null)) { if (p) f.push = p; else delete f.push; saveFriends(); render(); }
   }
+  if (stored) return;
   switch (msg.t) {
     case 'hello': // a friend we already have scanned our code again (they may have lost us)
       if (invite && msg.token === invite.token) closeAdd();
@@ -196,7 +234,7 @@ async function onRelay(payload) {
       await signal(f, { t: 'welcome', name: me.name });
       break;
     case 'welcome':
-      if (!f.confirmed) { f.confirmed = true; delete f.hello; await saveFriends(); toast(`${f.name} added as a friend.`); }
+      if (!f.confirmed) { f.confirmed = true; delete f.hello; await saveFriends(); toast(`${f.name} added as a friend.`); leavePushAddress(); }
       break;
     case 'here': signal(f, { t: 'hereAck', name: me.name }); retryWaiting(f.id); break;
     case 'hereAck': retryWaiting(f.id); break;
@@ -252,6 +290,7 @@ async function answerRequest(r, yes) {
     await signal(f, { t: 'welcome', name: me.name });
     seen.set(f.id, Date.now());
     toast(`${f.name} added as a friend.`);
+    leavePushAddress();
   }
   render();
 }
@@ -350,17 +389,29 @@ async function sendOffer(x) {
   const sent = await signal(f, { t: 'offer', xid: x.xid, sdp: pc.localDescription.sdp, files: x.meta, total: x.total, name: me.name });
   if (!sent) return lost(x, 'Not connected to the internet.');
   x.askedAt = Date.now();
+  if (!online(f.id) && !x.pinged) pingFor(x); // their Drop isn't open: ping now, don't wait
   setTimeout(() => {
     if (x.pc !== pc || x.state !== 'connecting' || x.answered) return;
-    setState(x, 'waiting', `Waiting for ${f.name} to open Drop…`);
-    if (f.push && !x.pinged) { // their Drop is closed: send them a notification (once per transfer)
-      x.pinged = true;
-      ping(f.push, me.id, x.meta.length).then(r => {
-        if (r.gone) { delete f.push; saveFriends(); }
-        if (r.ok && x.state === 'waiting') setState(x, 'waiting', `${f.name} got a notification. Keep Drop open until they accept.`);
-      });
-    }
-  }, online(f.id) ? 45000 : 8000);
+    setState(x, 'waiting', x.pingNote || `Waiting for ${f.name} to open Drop…`);
+    if (!x.pinged) pingFor(x);
+  }, online(f.id) ? 30000 : 6000);
+}
+// Notify a friend whose Drop is closed, and say on the transfer what happened
+async function pingFor(x) {
+  const f = friends[x.fid];
+  if (!f) return;
+  x.pinged = true;
+  if (!f.push) {
+    x.pingNote = `${f.name} can't be pinged yet: they need to turn on notifications in Drop's Settings. Waiting for them to open Drop…`;
+  } else {
+    const r = await ping(f.push, me.id, x.meta.length);
+    if (r.gone) { delete f.push; saveFriends(); }
+    x.pingNote = r.ok ? `${f.name} got a notification. Keep Drop open until they accept.`
+      : r.gone ? `${f.name}'s phone stopped accepting notifications. They should turn them on again in Settings.`
+      : `Couldn't notify ${f.name}${r.status ? ` (push service said ${r.status})` : ''}. Waiting for them to open Drop…`;
+  }
+  if (['connecting', 'waiting'].includes(x.state)) setState(x, x.state, x.pingNote);
+  render();
 }
 function retryWaiting(fid) { // a friend came online: re-ask for anything waiting on them
   for (const x of xfers.values()) if (x.dir === 'out' && x.fid === fid && (x.state === 'waiting' || x.state === 'lost')) sendOffer(x);
@@ -584,6 +635,7 @@ async function refreshPush() {
     myPush = sub ? validPush(sub.toJSON()) : null;
   } catch (e) { myPush = null; }
   renderPush();
+  leavePushAddress();
 }
 async function enablePush() {
   try {
@@ -645,7 +697,7 @@ function render() {
   const list = $('friends');
   const fs = Object.values(friends).sort((a, b) => a.name.localeCompare(b.name));
   $('noFriends').hidden = fs.length > 0 || requests.size > 0;
-  const fsig = JSON.stringify([fs.map(f => [f.id, f.name, f.confirmed, online(f.id)]), [...requests.keys()]]);
+  const fsig = JSON.stringify([fs.map(f => [f.id, f.name, f.confirmed, online(f.id), !!f.push]), [...requests.keys()]]);
   if (fsig !== friendsSig) {
     friendsSig = fsig; list.textContent = '';
     // People who opened one of our shared links: add them only if we say so
@@ -668,7 +720,8 @@ function render() {
     const pending = !f.hello ? 'Waiting for them to confirm…'
       : f.hello.until < Date.now() ? 'The link expired. Ask them for a new one.'
       : f.hello.link ? `Waiting for them to open Drop and accept (until ${until})` : 'Waiting for them to confirm…';
-    info.append(el('b', '', f.name), el('small', '', !f.confirmed ? pending : online(f.id) ? 'Has Drop open' : 'Not open right now'));
+    const reach = f.push ? 'gets notifications' : "can't be pinged yet";
+    info.append(el('b', '', f.name), el('small', '', !f.confirmed ? pending : online(f.id) ? `Has Drop open · ${reach}` : `Not open right now · ${reach}`));
     const send = el('button', 'btn', 'Send');
     send.disabled = !f.confirmed;
     send.addEventListener('click', () => openSend(f));
@@ -754,6 +807,7 @@ function card(x) {
     if (hint) c.append(el('div', 'x-hint', hint));
   }
   if (x.dir === 'out' && (x.state === 'lost' || x.state === 'waiting')) btn('Try again', '', () => sendOffer(x));
+  if (x.dir === 'out' && x.state === 'waiting' && (friends[x.fid] || {}).push) btn('Ping again', 'quiet', () => pingFor(x));
   if (['connecting', 'waiting', 'sending', 'receiving', 'lost'].includes(x.state)) {
     btn('Cancel', 'quiet', () => { const fr = friends[x.fid]; if (fr) signal(fr, { t: 'cancel', xid: x.xid }); closePc(x); setState(x, 'cancelled'); dropFiles(x); });
   }
@@ -877,7 +931,7 @@ $('nameBtn').addEventListener('click', async () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (scanning) stopScanner(); return; }
-  announce(); keepAwake();
+  announce(); keepAwake(); collectMailbox();
   for (const x of xfers.values()) if (x.dir === 'out' && x.state === 'lost') sendOffer(x); // back from the background
 });
 setInterval(render, 5000); // presence dots age out
@@ -903,12 +957,13 @@ async function start() {
   store.list().then(names => names.forEach(n => store.remove(n).catch(() => {}))).catch(() => {});
   connectRelay();
   render();
-  refreshPush().then(announce);
+  refreshPush().then(() => { announce(); leavePushAddress(); });
+  collectMailbox();
   const inv = parseInvite(location.hash);
   if (inv) { history.replaceState(null, '', location.pathname); useInvite(inv); }
 }
 window.addEventListener('hashchange', () => { const inv = parseInvite(location.hash); if (inv && me) { history.replaceState(null, '', location.pathname); useInvite(inv); } });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 start();
-window.__drop = { xfers, friends: () => friends, me: () => me, send: (fid, files) => startSend(friends[fid], files), inviteUrl: () => (invite ? inviteUrl() : null), newLink, requests }; // for debugging in the console
+window.__drop = { xfers, friends: () => friends, me: () => me, send: (fid, files) => startSend(friends[fid], files), inviteUrl: () => (invite ? inviteUrl() : null), newLink, requests, setPush: p => { myPush = validPush(p); renderPush(); leavePushAddress(true); }, collectMailbox }; // for debugging in the console
 })();
