@@ -111,3 +111,12 @@ p { margin:0 0 10px; }
   background:var(--surface); border-radius:var(--r-md); box-shadow:inset 0 0 0 1px var(--line); }
 .notify small { display:block; color:var(--muted); font-size:13px; }
 .notify .btn { height:40px; padding:0 14px; font-size:14.5px; flex:none; }
+.top-right { display:flex; align-items:center; gap:6px; }
+.gear { position:relative; display:grid; place-items:center; color:var(--ink); }
+.gear svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
+.gear.attn::after { content:""; position:absolute; top:7px; right:7px; width:8px; height:8px; border-radius:50%; background:var(--accent); }
+.row-head.first { margin-top:4px; }
+#settingsSheet .me, #settingsSheet .notify, #settingsSheet .tips { margin:10px 0 0; }
+#settingsSheet .tips { margin-top:12px; }
+#settingsSheet { max-height:88vh; overflow:auto; }
+#settingsSheet .me, #settingsSheet .notify, #settingsSheet .tips { background:var(--bg); }

@@ -20,7 +20,12 @@
 <body>
 <header class="top">
   <div class="brand"><img src="/icons/favicon-32.png" alt="">Drop</div>
-  <span class="status"><span class="dot" id="relay"></span><span id="relayText">Connecting…</span></span>
+  <div class="top-right">
+    <span class="status"><span class="dot" id="relay"></span><span id="relayText">Connecting…</span></span>
+    <button class="iconbtn gear" id="settingsBtn" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    </button>
+  </div>
 </header>
 
 <main class="wrap">
@@ -38,17 +43,7 @@
   </section>
 
   <section id="main" hidden>
-    <div class="me">
-      <div><small>This device</small><b id="meName"></b></div>
-      <button class="btn quiet" id="nameBtn">Rename</button>
-    </div>
-
-    <div class="notify" id="notify" hidden>
-      <div><b>Notifications</b><small id="notifyText"></small></div>
-      <button class="btn" id="notifyBtn">Turn on</button>
-    </div>
-
-    <div class="row-head">
+    <div class="row-head first">
       <h2>Friends</h2>
       <button class="btn" id="addBtn">Add friend</button>
     </div>
@@ -58,12 +53,6 @@
     <h2>Transfers</h2>
     <div id="xfers"></div>
     <p class="empty" id="noXfers">Nothing sent or received yet.</p>
-
-    <div class="tips">
-      <p><b>Both devices need Drop open</b> while sending, with the screen on.</p>
-      <p><b>Next to each other?</b> Turn on Personal Hotspot on one phone and join it on the other: fastest, and it uses no mobile data. Far apart, any internet connection works.</p>
-      <p><b>Folders:</b> on iPhone, zip it first in the Files app (long-press → Compress), then send the zip.</p>
-    </div>
   </section>
 </main>
 
@@ -83,6 +72,28 @@
   <p class="hint">Sent as the originals, never converted. Each file shows its format before it goes: an iPhone photo should say <b>HEIC</b> and a video <b>HEVC</b>.</p>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<!-- Settings: this device, notifications, tips -->
+<dialog class="sheet" id="settingsSheet" aria-labelledby="settingsTitle">
+  <div class="sheet-head">
+    <h2 id="settingsTitle">Settings</h2>
+    <button class="iconbtn" id="settingsClose" aria-label="Close">×</button>
+  </div>
+  <div class="me">
+    <div><small>This device</small><b id="meName"></b></div>
+    <button class="btn quiet" id="nameBtn">Rename</button>
+  </div>
+  <div class="notify" id="notify" hidden>
+    <div><b>Notifications</b><small id="notifyText"></small></div>
+    <button class="btn" id="notifyBtn">Turn on</button>
+  </div>
+  <div class="tips">
+    <p><b>Both devices need Drop open</b> while sending, with the screen on. With notifications on, a friend gets pinged when you send and their Drop is closed.</p>
+    <p><b>Next to each other?</b> Turn on Personal Hotspot on one phone and join it on the other: fastest, and it uses no mobile data. Far apart, any internet connection works.</p>
+    <p><b>Folders:</b> on iPhone, zip it first in the Files app (long-press → Compress), then send the zip.</p>
+    <p><b>Private:</b> files go straight from phone to phone, encrypted, and are checked on arrival. Nothing is stored on a server.</p>
+  </div>
+</dialog>
 
 <dialog class="sheet" id="addSheet" aria-labelledby="addTitle">
   <div class="sheet-head">

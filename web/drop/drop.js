@@ -600,6 +600,8 @@ async function enablePush() {
 function renderPush() {
   const card = $('notify'), btn = $('notifyBtn'), text = $('notifyText');
   if (!card) return;
+  // A dot on the settings button while notifications could be turned on but aren't
+  $('settingsBtn').classList.toggle('attn', pushSupported() && Notification.permission !== 'denied' && !(Notification.permission === 'granted' && myPush));
   card.hidden = false; btn.hidden = false;
   if (!pushSupported()) {
     if (isIOS && !standalone()) {
@@ -859,6 +861,12 @@ async function openScanner() {
 }
 $('scanBtn').addEventListener('click', openScanner);
 $('scanClose').addEventListener('click', stopScanner);
+
+// Settings sheet
+const settingsSheet = $('settingsSheet');
+$('settingsBtn').addEventListener('click', () => { render(); renderPush(); if (settingsSheet.showModal) settingsSheet.showModal(); else settingsSheet.setAttribute('open', ''); });
+$('settingsClose').addEventListener('click', () => settingsSheet.close());
+settingsSheet.addEventListener('click', e => { if (e.target === settingsSheet) settingsSheet.close(); });
 
 // Name
 $('nameBtn').addEventListener('click', async () => {
