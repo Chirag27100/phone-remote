@@ -148,6 +148,11 @@ async function onRelay(payload) {
   seen.set(f.id, Date.now());
   if (msg.name && cleanName(msg.name) && cleanName(msg.name) !== f.name) { f.name = cleanName(msg.name); saveFriends(); }
   switch (msg.t) {
+    case 'hello': // a friend we already have scanned our code again (they may have lost us)
+      if (invite && msg.token === invite.token) closeAdd();
+      if (!f.confirmed) { f.confirmed = true; await saveFriends(); }
+      await signal(f, { t: 'welcome', name: me.name });
+      break;
     case 'welcome':
       if (!f.confirmed) { f.confirmed = true; await saveFriends(); toast(`${f.name} added as a friend.`); }
       break;
@@ -189,6 +194,7 @@ function parseInvite(text) {
 async function useInvite(o) {
   if (o.i === me.id) { toast("That's this phone's own code."); return; }
   if ((await idOf(o.p)) !== o.i) { toast("That code isn't valid."); return; }
+  if (friends[o.i] && friends[o.i].confirmed) { toast(`${friends[o.i].name} is already a friend.`); return; }
   const f = friends[o.i] = { id: o.i, name: cleanName(o.n) || 'Friend', pub: o.p, confirmed: false, added: Date.now() };
   await saveFriends();
   render();
