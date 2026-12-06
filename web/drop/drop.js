@@ -35,6 +35,16 @@ const isAndroid = /Android/.test(navigator.userAgent);
 
 // What a file really is, read from its first bytes (not its name), so you can check you're sending and
 // receiving originals: an iPhone photo should say HEIC, an iPhone video HEVC (not JPEG or H.264 copies).
+// Which of the video codec names appear in these bytes (a plain scan, no big strings in memory)
+const CODEC_TAGS = ['hvc1', 'hev1', 'dvh1', 'dvhe', 'avc1', 'av01'];
+function codecTags(b, found) {
+  for (let i = 0; i + 3 < b.length; i++) {
+    const c = b[i];
+    if (c !== 104 && c !== 100 && c !== 97) continue; // 'h', 'd', 'a'
+    const t = String.fromCharCode(c, b[i + 1], b[i + 2], b[i + 3]);
+    if (CODEC_TAGS.includes(t)) found.add(t);
+  }
+}
 async function sniff(file) {
   try {
     const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
@@ -50,10 +60,13 @@ async function sniff(file) {
       if (brands.some(b => ['heic', 'heix', 'heim', 'heis', 'hevc'].includes(b))) return 'HEIC photo';
       if (brands.includes('avif')) return 'AVIF photo';
       if (brands.includes('mif1') || brands.includes('msf1')) return 'HEIF photo';
-      // A video: the codec name sits in the index, near the start or the end of the file
-      const look = async (a, b) => new TextDecoder('latin1').decode(await file.slice(a, b).arrayBuffer());
-      const text = (await look(0, 2 * 1048576)) + (await look(Math.max(0, file.size - 6 * 1048576), file.size));
-      const codec = /hvc1|hev1/.test(text) ? 'HEVC' : /dvh1|dvhe/.test(text) ? 'HEVC (Dolby Vision)' : /avc1/.test(text) ? 'H.264' : /av01/.test(text) ? 'AV1' : '';
+      // A video: the codec name sits in the index, near the start or the end of the file. Read a
+      // little of each (1 MB + 3 MB, one file at a time) and look for it in the raw bytes.
+      const near = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
+      const found = new Set();
+      for (const bytes of [await near(0, 1048576), await near(Math.max(0, file.size - 3 * 1048576), file.size)]) codecTags(bytes, found);
+      const codec = found.has('hvc1') || found.has('hev1') ? 'HEVC' : found.has('dvh1') || found.has('dvhe') ? 'HEVC (Dolby Vision)'
+        : found.has('avc1') ? 'H.264' : found.has('av01') ? 'AV1' : '';
       const box = brands[0] === 'qt  ' ? 'MOV' : 'MP4';
       return codec ? `${codec} video (${box})` : `${box} video`;
     }
@@ -362,14 +375,25 @@ function lost(x, why) {
 
 // ---- sending
 async function startSend(f, fileList) {
-  const files = [...fileList];
-  if (!files.length) return;
-  const fmts = await Promise.all(files.map(sniff));
-  const x = { xid: rand(12), dir: 'out', fid: f.id, files, meta: files.map((fl, i) => ({ name: fl.name, size: fl.size, type: fl.type, fmt: fmts[i] })),
-    total: files.reduce((a, fl) => a + fl.size, 0), done: 0, chain: files.map(() => new Map()), at: Date.now(), speed: 0 };
-  xfers.set(x.xid, x);
-  sendOffer(x);
+  try {
+    const files = [...fileList];
+    if (!files.length) return;
+    // Appear and ask straight away; the formats are filled in afterwards (the receiver checks its own copy too)
+    const x = { xid: rand(12), dir: 'out', fid: f.id, files, meta: files.map(fl => ({ name: fl.name, size: fl.size, type: fl.type, fmt: '' })),
+      total: files.reduce((a, fl) => a + fl.size, 0), done: 0, chain: files.map(() => new Map()), at: Date.now(), speed: 0 };
+    xfers.set(x.xid, x);
+    render();
+    sendOffer(x);
+    for (let i = 0; i < files.length; i++) { // one file at a time, so a stack of videos never piles up in memory
+      x.meta[i].fmt = await sniff(files[i]);
+      if (i % 4 === 3 || i === files.length - 1) { refreshCard(x); }
+    }
+  } catch (e) {
+    toast("Couldn't start sending: " + (e && e.message || e));
+  }
 }
+// Redraw one transfer's card (its file list changed, not its state)
+function refreshCard(x) { const c = cards.get(x.xid); if (c) { c.key = ''; render(); } }
 async function sendOffer(x) {
   const f = friends[x.fid];
   if (!f) return setState(x, 'failed', 'No longer a friend.');
@@ -920,7 +944,9 @@ $('pickFilesBtn').addEventListener('click', () => pickWith('pick'));
 $('sendClose').addEventListener('click', () => sendSheet.close());
 for (const id of ['pick', 'pickMedia']) $(id).addEventListener('change', e => {
   const f = friends[pickFor];
-  if (f && e.target.files.length) startSend(f, e.target.files);
+  if (!f) { toast('Pick a friend first, then tap Send.'); return; }
+  if (!e.target.files || !e.target.files.length) return;
+  startSend(f, e.target.files);
 });
 
 // Add-friend sheet: our code, or scan theirs
