@@ -62,7 +62,21 @@
   </section>
 </main>
 
+<!-- Photos & videos: naming HEIC, HEIF and HEVC/QuickTime asks iOS to hand over the originals, not converted copies -->
+<input type="file" id="pickMedia" multiple hidden accept="image/heic,image/heif,image/heic-sequence,image/jpeg,image/png,image/gif,image/webp,image/avif,image/*,video/quicktime,video/hevc,video/mp4,video/*">
 <input type="file" id="pick" multiple hidden>
+
+<dialog class="sheet" id="sendSheet" aria-labelledby="sendTitle">
+  <div class="sheet-head">
+    <h2 id="sendTitle">Send</h2>
+    <button class="iconbtn" id="sendClose" aria-label="Close">×</button>
+  </div>
+  <div class="sheet-actions">
+    <button class="btn" id="pickMediaBtn">Photos and videos</button>
+    <button class="btn quiet" id="pickFilesBtn">Files and documents</button>
+  </div>
+  <p class="hint">Sent as the originals, never converted. Each file shows its format before it goes: an iPhone photo should say <b>HEIC</b> and a video <b>HEVC</b>.</p>
+</dialog>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <dialog class="sheet" id="addSheet" aria-labelledby="addTitle">

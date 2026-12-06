@@ -31,6 +31,36 @@ const fmtSize = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/.test(navigator.userAgent);
+
+// What a file really is, read from its first bytes (not its name), so you can check you're sending and
+// receiving originals: an iPhone photo should say HEIC, an iPhone video HEVC (not JPEG or H.264 copies).
+async function sniff(file) {
+  try {
+    const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+    const ascii = (a, b) => String.fromCharCode(...head.slice(a, b));
+    if (head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF) return 'JPEG photo';
+    if (head[0] === 0x89 && ascii(1, 4) === 'PNG') return 'PNG image';
+    if (ascii(0, 3) === 'GIF') return 'GIF';
+    if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'WebP image';
+    if (ascii(0, 4) === '%PDF') return 'PDF';
+    if (ascii(4, 8) === 'ftyp') { // HEIC/HEIF photos and MOV/MP4 videos share this layout
+      const size = Math.min(64, (head[0] << 24 | head[1] << 16 | head[2] << 8 | head[3]) >>> 0);
+      const brands = []; for (let o = 8; o + 4 <= size; o += 4) if (o !== 12) brands.push(ascii(o, o + 4));
+      if (brands.some(b => ['heic', 'heix', 'heim', 'heis', 'hevc'].includes(b))) return 'HEIC photo';
+      if (brands.includes('avif')) return 'AVIF photo';
+      if (brands.includes('mif1') || brands.includes('msf1')) return 'HEIF photo';
+      // A video: the codec name sits in the index, near the start or the end of the file
+      const look = async (a, b) => new TextDecoder('latin1').decode(await file.slice(a, b).arrayBuffer());
+      const text = (await look(0, 2 * 1048576)) + (await look(Math.max(0, file.size - 6 * 1048576), file.size));
+      const codec = /hvc1|hev1/.test(text) ? 'HEVC' : /dvh1|dvhe/.test(text) ? 'HEVC (Dolby Vision)' : /avc1/.test(text) ? 'H.264' : /av01/.test(text) ? 'AV1' : '';
+      const box = brands[0] === 'qt  ' ? 'MOV' : 'MP4';
+      return codec ? `${codec} video (${box})` : `${box} video`;
+    }
+  } catch (e) {}
+  const ext = (/\.([A-Za-z0-9]{1,6})$/.exec(file.name) || [])[1];
+  return ext ? ext.toUpperCase() + ' file' : 'File';
+}
 
 // ---------------------------------------------------------------- storage (IndexedDB)
 const idb = (() => {
@@ -290,7 +320,8 @@ function lost(x, why) {
 async function startSend(f, fileList) {
   const files = [...fileList];
   if (!files.length) return;
-  const x = { xid: rand(12), dir: 'out', fid: f.id, files, meta: files.map(fl => ({ name: fl.name, size: fl.size, type: fl.type })),
+  const fmts = await Promise.all(files.map(sniff));
+  const x = { xid: rand(12), dir: 'out', fid: f.id, files, meta: files.map((fl, i) => ({ name: fl.name, size: fl.size, type: fl.type, fmt: fmts[i] })),
     total: files.reduce((a, fl) => a + fl.size, 0), done: 0, digests: files.map(() => []), at: Date.now(), speed: 0 };
   xfers.set(x.xid, x);
   sendOffer(x);
@@ -381,7 +412,8 @@ function onOffer(f, m) {
     return accept(x, m.sdp);
   }
   if (x) return;
-  const meta = m.files.slice(0, 5000).map(o => ({ name: cleanFile(o.name), size: Math.max(0, Number(o.size) || 0), type: String(o.type || '').slice(0, 100) }));
+  const meta = m.files.slice(0, 5000).map(o => ({ name: cleanFile(o.name), size: Math.max(0, Number(o.size) || 0), type: String(o.type || '').slice(0, 100),
+    fmt: String(o.fmt || '').slice(0, 40) }));
   x = { xid: m.xid, dir: 'in', fid: f.id, meta, total: meta.reduce((a, o) => a + o.size, 0), done: 0, sdp: m.sdp,
     got: meta.map(() => ({ ci: 0, digests: [], ok: null })), fi: 0, at: Date.now(), speed: 0 };
   xfers.set(x.xid, x);
@@ -433,6 +465,8 @@ async function accept(x, sdp) {
         } else if (m.t === 'fin') {
           if (x.got.some(g => !g.ok)) return fail('Some files are missing.');
           ch.send(JSON.stringify({ t: 'ok' }));
+          // What actually arrived (read from our own copy, not what the sender said)
+          try { const got = await filesOf(x); for (let i = 0; i < got.length; i++) x.meta[i].fmt = await sniff(got[i]); } catch (err) {}
           setState(x, 'done', 'Received and checked.');
           buzz();
           setTimeout(() => closePc(x), 1500);
@@ -491,6 +525,7 @@ async function saveAll(x, share) {
     const files = await filesOf(x);
     if (share && navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); return; }
     for (const fl of files) { download(fl); await sleep(400); }
+    if (isAndroid) toast('Saved. Gallery and Google Photos show them in the Download album.');
   } catch (e) { if (e.name !== 'AbortError') toast("Couldn't open the files: " + e.message); }
 }
 function download(file) {
@@ -541,7 +576,7 @@ function render() {
     info.append(el('b', '', f.name), el('small', '', !f.confirmed ? pending : online(f.id) ? 'Has Drop open' : 'Not open right now'));
     const send = el('button', 'btn', 'Send');
     send.disabled = !f.confirmed;
-    send.addEventListener('click', () => { pickFor = f.id; $('pick').value = ''; $('pick').click(); });
+    send.addEventListener('click', () => openSend(f));
     const more = el('button', 'iconbtn', '×');
     more.setAttribute('aria-label', `Remove ${f.name}`);
     more.addEventListener('click', () => removeFriend(f));
@@ -586,8 +621,15 @@ function card(x) {
   head.append(el('b', '', x.dir === 'out' ? `To ${f.name}` : `From ${f.name}`),
     el('small', '', `${x.meta.length} ${x.meta.length === 1 ? 'file' : 'files'} · ${fmtSize(x.total)}`));
   c.append(head);
-  const names = el('div', 'x-names', x.meta.slice(0, 3).map(m => m.name).join(', ') + (x.meta.length > 3 ? ` and ${x.meta.length - 3} more` : ''));
-  c.append(names);
+  // Each file with its real format and size (shows whether you got the HEIC/HEVC originals)
+  const list = el('ul', 'x-files');
+  for (const m of x.meta.slice(0, 4)) {
+    const li = el('li');
+    li.append(el('span', 'x-name', m.name), el('span', 'x-fmt', [m.fmt, fmtSize(m.size)].filter(Boolean).join(' · ')));
+    list.append(li);
+  }
+  if (x.meta.length > 4) list.append(el('li', 'x-more', `and ${x.meta.length - 4} more`));
+  c.append(list);
   if (['sending', 'receiving', 'lost', 'connecting', 'waiting', 'done'].includes(x.state) || x.done) {
     const bar = el('div', 'bar'), fill = el('i');
     bar.append(fill); c.append(bar);
@@ -601,9 +643,20 @@ function card(x) {
   }
   if (x.dir === 'in' && x.state === 'done') {
     const canShare = !!(navigator.canShare && navigator.share);
-    if (canShare) btn(isIOS ? 'Save to Photos / Files' : 'Share / Save to Gallery', '', () => saveAll(x, true));
-    btn('Download', canShare ? 'quiet' : '', () => saveAll(x, false));
+    let hint = '';
+    if (isIOS && canShare) { // a web page can't write to Photos itself: the share sheet's Save does
+      btn('Save to Photos', '', () => saveAll(x, true));
+      hint = 'In the sheet, tap Save Image / Save Video (or Save to Files for documents).';
+    } else if (isAndroid) { // downloads land in the Download album of Gallery and Google Photos
+      btn('Save to Gallery', '', () => saveAll(x, false));
+      if (canShare) btn('Share…', 'quiet', () => saveAll(x, true));
+      hint = 'Saved into the Download album (Gallery, or Google Photos → Library → On this device).';
+    } else {
+      btn('Download', '', () => saveAll(x, false));
+      if (canShare) btn('Share…', 'quiet', () => saveAll(x, true));
+    }
     btn('Clear', 'quiet', () => { dropFiles(x); xfers.delete(x.xid); render(); });
+    if (hint) c.append(el('div', 'x-hint', hint));
   }
   if (x.dir === 'out' && (x.state === 'lost' || x.state === 'waiting')) btn('Try again', '', () => sendOffer(x));
   if (['connecting', 'waiting', 'sending', 'receiving', 'lost'].includes(x.state)) {
@@ -612,7 +665,7 @@ function card(x) {
   if (['declined', 'cancelled', 'failed'].includes(x.state) || (x.dir === 'out' && x.state === 'done')) {
     btn('Clear', 'quiet', () => { dropFiles(x); xfers.delete(x.xid); render(); });
   }
-  if (row.childElementCount) c.append(row);
+  if (row.childElementCount) { const h = c.querySelector('.x-hint'); c.insertBefore(row, h); }
   return c;
 }
 
@@ -625,9 +678,19 @@ async function removeFriend(f) {
   render();
 }
 
-// File picker
+// File pickers: photos & videos (asks the phone for the originals: HEIC, HEVC) or any files
 let pickFor = null;
-$('pick').addEventListener('change', e => {
+const sendSheet = $('sendSheet');
+function openSend(f) {
+  pickFor = f.id;
+  $('sendTitle').textContent = `Send to ${f.name}`;
+  if (sendSheet.showModal) sendSheet.showModal(); else sendSheet.setAttribute('open', '');
+}
+const pickWith = input => { if (sendSheet.open) sendSheet.close(); $(input).value = ''; $(input).click(); };
+$('pickMediaBtn').addEventListener('click', () => pickWith('pickMedia'));
+$('pickFilesBtn').addEventListener('click', () => pickWith('pick'));
+$('sendClose').addEventListener('click', () => sendSheet.close());
+for (const id of ['pick', 'pickMedia']) $(id).addEventListener('change', e => {
   const f = friends[pickFor];
   if (f && e.target.files.length) startSend(f, e.target.files);
 });
