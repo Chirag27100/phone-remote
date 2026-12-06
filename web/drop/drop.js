@@ -1,0 +1,677 @@
+// Phone Remote Drop: send photos, videos and files phone to phone (any iPhone, Android or laptop),
+// end-to-end encrypted, at full quality.
+//
+// How it fits together
+//  - Each device makes an ECDH P-256 key pair once. The private key can't be exported, even by
+//    this page; it lives in IndexedDB. The device id is a hash of the public key.
+//  - Friends are added by scanning a QR code: both sides keep each other's public key. From the
+//    two key pairs each side derives the same secret (ECDH), so only these two devices can read
+//    what they send each other.
+//  - The public MQTT relay only carries small encrypted signalling messages (who is here, "I want
+//    to send you 12 files", connection details). It can't read them or pretend to be a friend.
+//  - Files go over a direct WebRTC link (DTLS-encrypted), and each 64 KB piece is also encrypted
+//    with AES-256-GCM under a key only the two devices can derive. Each file is checked with
+//    SHA-256 on arrival. Interrupted transfers resume where they stopped.
+(() => {
+'use strict';
+
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const ICE = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }];
+const CHUNK = 60 * 1024;            // + 16 bytes of AES-GCM tag stays under Safari's 64 KB message limit
+const HIGH_WATER = 4 * 1024 * 1024; // pause sending when this much is queued
+const MAX_AGE = 5 * 60 * 1000;      // signalling messages older than this are ignored (replays)
+const TOPIC = id => `pr-drop/v1/${id}`;
+
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+const rand = n => b64u(crypto.getRandomValues(new Uint8Array(n)));
+const fmtSize = n => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+// ---------------------------------------------------------------- storage (IndexedDB)
+const idb = (() => {
+  let dbp = null;
+  const db = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('pr-drop', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => {
+    const t = d.transaction('kv', mode), s = t.objectStore('kv'), r = fn(s);
+    t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error);
+  }); };
+  return { get: k => tx('readonly', s => s.get(k)), set: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)) };
+})();
+
+// ---------------------------------------------------------------- identity and friends
+let me = null;          // { id, name, pub (b64u raw), priv (CryptoKey, not extractable) }
+let friends = {};       // id -> { id, name, pub, confirmed, added }
+const seen = new Map(); // id -> last time we heard from them (presence)
+const keyCache = new Map();
+
+async function loadMe() {
+  me = await idb.get('me');
+  friends = (await idb.get('friends')) || {};
+}
+async function makeMe(name) {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const pub = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+  const id = b64u(await crypto.subtle.digest('SHA-256', pub)).slice(0, 16);
+  me = { id, name, pub: b64u(pub), priv: kp.privateKey };
+  await idb.set('me', me);
+}
+const saveFriends = () => idb.set('friends', friends);
+const cleanName = s => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40);
+const idOf = async pubB64 => b64u(await crypto.subtle.digest('SHA-256', unb64u(pubB64))).slice(0, 16);
+
+// The shared secret with one friend: ECDH, then HKDF into separate keys for each use
+async function pairKeys(fid, pubB64) {
+  const cached = keyCache.get(fid);
+  if (cached && cached.pub === pubB64) return cached;
+  const pub = await crypto.subtle.importKey('raw', unb64u(pubB64), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, me.priv, 256);
+  const hk = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  const salt = enc.encode([me.id, fid].sort().join('|'));
+  const sig = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode('pr-drop/signal/v1') },
+    hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const k = { pub: pubB64, hk, salt, sig };
+  keyCache.set(fid, k);
+  return k;
+}
+// A fresh key for each transfer (so piece numbers can serve as nonces)
+async function fileKey(fid, pubB64, xid) {
+  const k = await pairKeys(fid, pubB64);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode(xid), info: enc.encode('pr-drop/file/v1|' + [...k.salt].join(',')) },
+    k.hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+// ---------------------------------------------------------------- relay (signalling only)
+let client = null, relayUp = false;
+const seenMids = new Map();
+
+function connectRelay() {
+  client = mqttLite.connect(BROKER, { clientId: 'pr-drop-' + rand(6), keepalive: 30, reconnectPeriod: 2000, connectTimeout: 10000 });
+  client.on('connect', () => { relayUp = true; client.subscribe(TOPIC(me.id)); announce(); render(); });
+  client.on('close', () => { relayUp = false; render(); });
+  client.on('offline', () => { relayUp = false; render(); });
+  client.on('message', (topic, payload) => onRelay(payload).catch(() => {}));
+}
+
+// Encrypt a message for one friend and publish it to their inbox
+async function signal(f, msg, withPub = false) {
+  if (!relayUp) return false;
+  const k = await pairKeys(f.id, f.pub);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const body = enc.encode(JSON.stringify({ ...msg, ts: Date.now(), mid: rand(9) }));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(`${me.id}>${f.id}`) }, k.sig, body);
+  const env = { v: 1, f: me.id, n: b64u(iv), c: b64u(ct) };
+  if (withPub) env.k = me.pub;
+  client.publish(TOPIC(f.id), JSON.stringify(env));
+  return true;
+}
+
+async function onRelay(payload) {
+  let env;
+  try { env = JSON.parse(dec.decode(payload)); } catch (e) { return; }
+  if (!env || env.v !== 1 || typeof env.f !== 'string' || typeof env.c !== 'string') return;
+  let f = friends[env.f];
+  let pub = f && f.pub;
+  if (!f) {
+    // Only a "hello" from someone who just scanned our code may come from a stranger
+    if (!invite || typeof env.k !== 'string' || (await idOf(env.k)) !== env.f) return;
+    pub = env.k;
+  }
+  let msg;
+  try {
+    const k = await pairKeys(env.f, pub);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(env.n), additionalData: enc.encode(`${env.f}>${me.id}`) }, k.sig, unb64u(env.c));
+    msg = JSON.parse(dec.decode(pt));
+  } catch (e) { return; } // not for us, or tampered with
+  if (Math.abs(Date.now() - msg.ts) > MAX_AGE || seenMids.has(msg.mid)) return;
+  seenMids.set(msg.mid, Date.now());
+  if (seenMids.size > 2000) for (const [m, t] of seenMids) if (Date.now() - t > MAX_AGE) seenMids.delete(m);
+
+  if (!f) { // a stranger: must be a valid hello for the code we're showing right now
+    if (msg.t !== 'hello' || !invite || msg.token !== invite.token || Date.now() > invite.until) return;
+    f = friends[env.f] = { id: env.f, name: cleanName(msg.name) || 'Friend', pub, confirmed: true, added: Date.now() };
+    await saveFriends();
+    await signal(f, { t: 'welcome', name: me.name });
+    seen.set(f.id, Date.now());
+    toast(`${f.name} added as a friend.`);
+    closeAdd(); render();
+    return;
+  }
+  seen.set(f.id, Date.now());
+  if (msg.name && cleanName(msg.name) && cleanName(msg.name) !== f.name) { f.name = cleanName(msg.name); saveFriends(); }
+  switch (msg.t) {
+    case 'welcome':
+      if (!f.confirmed) { f.confirmed = true; await saveFriends(); toast(`${f.name} added as a friend.`); }
+      break;
+    case 'here': signal(f, { t: 'hereAck', name: me.name }); retryWaiting(f.id); break;
+    case 'hereAck': retryWaiting(f.id); break;
+    case 'bye':
+      delete friends[f.id]; await saveFriends(); toast(`${f.name} removed you as a friend.`); break;
+    case 'offer': onOffer(f, msg); break;
+    case 'answer': onAnswer(f, msg); break;
+    case 'delivered': { const x = xfers.get(msg.xid); if (x && x.dir === 'out' && x.state !== 'done') { closePc(x); setState(x, 'done', 'Delivered and checked.'); } break; }
+    case 'decline': { const x = xfers.get(msg.xid); if (x && x.dir === 'out') { setState(x, 'declined'); closePc(x); } break; }
+    case 'cancel': { const x = xfers.get(msg.xid); if (x) { setState(x, 'cancelled'); closePc(x); dropFiles(x); } break; }
+  }
+  render();
+}
+
+// Presence: tell friends we're here (they answer), and again every 25 s while open
+function announce() {
+  if (!relayUp || document.hidden) return;
+  for (const f of Object.values(friends)) signal(f, { t: 'here', name: me.name });
+}
+setInterval(announce, 25000);
+const online = id => Date.now() - (seen.get(id) || 0) < 60000;
+
+// ---------------------------------------------------------------- adding friends (QR)
+let invite = null; // { token, until } while our code is on screen
+const inviteUrl = () => `${location.origin}/drop/#add=` + b64u(enc.encode(JSON.stringify({ i: me.id, p: me.pub, n: me.name, t: invite.token })));
+
+function parseInvite(text) {
+  const m = /#add=([A-Za-z0-9_-]+)/.exec(String(text || ''));
+  if (!m) return null;
+  try {
+    const o = JSON.parse(dec.decode(unb64u(m[1])));
+    if (typeof o.i === 'string' && typeof o.p === 'string' && typeof o.t === 'string') return o;
+  } catch (e) {}
+  return null;
+}
+
+async function useInvite(o) {
+  if (o.i === me.id) { toast("That's this phone's own code."); return; }
+  if ((await idOf(o.p)) !== o.i) { toast("That code isn't valid."); return; }
+  const f = friends[o.i] = { id: o.i, name: cleanName(o.n) || 'Friend', pub: o.p, confirmed: false, added: Date.now() };
+  await saveFriends();
+  render();
+  toast(`Adding ${f.name}…`);
+  for (let i = 0; i < 20 && !relayUp; i++) await sleep(250);
+  await signal(f, { t: 'hello', token: o.t, name: me.name }, true);
+  setTimeout(() => {
+    if (friends[o.i] && !friends[o.i].confirmed) toast(`${f.name}'s phone didn't answer. Ask them to keep their code on screen, then scan it again.`);
+  }, 15000);
+}
+
+// ---------------------------------------------------------------- transfers
+const xfers = new Map(); // xid -> transfer
+let wakeLock = null;
+async function keepAwake() {
+  const busy = [...xfers.values()].some(x => ['connecting', 'sending', 'receiving'].includes(x.state));
+  try {
+    if (busy && !wakeLock && 'wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+    else if (!busy && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) { /* not allowed right now */ }
+}
+function setState(x, s, note = '') { x.state = s; x.note = note; render(); keepAwake(); }
+function closePc(x) { try { x.ch && x.ch.close(); } catch (e) {} try { x.pc && x.pc.close(); } catch (e) {} x.pc = x.ch = null; }
+const nonce = (fi, ci) => { const b = new Uint8Array(12), v = new DataView(b.buffer); v.setUint32(0, fi); v.setUint32(4, Math.floor(ci / 2 ** 32)); v.setUint32(8, ci >>> 0); return b; };
+const aad = (xid, fi, ci, n) => enc.encode(`${xid}|${fi}|${ci}|${n}`);
+const chunksOf = size => Math.max(1, Math.ceil(size / CHUNK));
+
+async function gather(pc) {
+  if (pc.iceGatheringState === 'complete') return;
+  await new Promise(res => {
+    const t = setTimeout(res, 3000); // enough candidates by then; don't wait for slow ones
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+}
+function watchPc(x, pc) {
+  pc.addEventListener('connectionstatechange', () => {
+    if (x.pc !== pc) return;
+    if (pc.connectionState === 'failed') lost(x, "Couldn't connect directly. Same Wi-Fi or Personal Hotspot works best.");
+  });
+}
+function lost(x, why) {
+  if (['done', 'declined', 'cancelled', 'failed'].includes(x.state)) return;
+  closePc(x);
+  setState(x, 'lost', why || 'Connection lost.');
+  if (x.dir === 'out' && !x.retryTimer) x.retryTimer = setTimeout(() => { x.retryTimer = null; if (x.state === 'lost') sendOffer(x); }, 3000);
+}
+
+// ---- sending
+async function startSend(f, fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  const x = { xid: rand(12), dir: 'out', fid: f.id, files, meta: files.map(fl => ({ name: fl.name, size: fl.size, type: fl.type })),
+    total: files.reduce((a, fl) => a + fl.size, 0), done: 0, digests: files.map(() => []), at: Date.now(), speed: 0 };
+  xfers.set(x.xid, x);
+  sendOffer(x);
+}
+async function sendOffer(x) {
+  const f = friends[x.fid];
+  if (!f) return setState(x, 'failed', 'No longer a friend.');
+  closePc(x);
+  setState(x, 'connecting', `Asking ${f.name}…`);
+  const pc = x.pc = new RTCPeerConnection({ iceServers: ICE });
+  watchPc(x, pc);
+  const ch = x.ch = pc.createDataChannel('drop', { ordered: true });
+  ch.binaryType = 'arraybuffer';
+  ch.bufferedAmountLowThreshold = HIGH_WATER / 4;
+  ch.onopen = () => { if (x.ch === ch) pump(x, ch).catch(err => lost(x, 'Sending stopped: ' + err.message)); };
+  ch.onclose = () => { if (x.ch === ch && x.state !== 'done') lost(x); };
+  ch.onmessage = e => { if (typeof e.data === 'string') { const m = JSON.parse(e.data); if (m.t === 'ok') { setState(x, 'done', 'Delivered and checked.'); setTimeout(() => closePc(x), 1500); } if (m.t === 'bad') { setState(x, 'failed', m.why || 'The other phone rejected a piece.'); closePc(x); } } };
+  await pc.setLocalDescription(await pc.createOffer());
+  await gather(pc);
+  if (x.pc !== pc) return;
+  const sent = await signal(f, { t: 'offer', xid: x.xid, sdp: pc.localDescription.sdp, files: x.meta, total: x.total, name: me.name });
+  if (!sent) return lost(x, 'Not connected to the internet.');
+  x.askedAt = Date.now();
+  setTimeout(() => {
+    if (x.pc === pc && x.state === 'connecting' && !x.answered) setState(x, 'waiting', `Waiting for ${f.name} to open Drop…`);
+  }, online(f.id) ? 45000 : 8000);
+}
+function retryWaiting(fid) { // a friend came online: re-ask for anything waiting on them
+  for (const x of xfers.values()) if (x.dir === 'out' && x.fid === fid && (x.state === 'waiting' || x.state === 'lost')) sendOffer(x);
+}
+async function onAnswer(f, m) {
+  const x = xfers.get(m.xid);
+  if (!x || x.dir !== 'out' || x.fid !== f.id || !x.pc) return;
+  x.answered = true;
+  x.resume = Array.isArray(m.resume) ? m.resume.map(n => Math.max(0, n | 0)) : [0, 0];
+  try { await x.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }); } catch (e) { return; }
+  setState(x, 'connecting', 'Connecting directly…');
+}
+async function drained(ch) {
+  if (ch.bufferedAmount <= HIGH_WATER) return;
+  await new Promise(res => { const t = setInterval(() => { if (ch.readyState !== 'open' || ch.bufferedAmount <= ch.bufferedAmountLowThreshold) { clearInterval(t); res(); } }, 50); });
+}
+async function pump(x, ch) {
+  const f = friends[x.fid];
+  const key = await fileKey(f.id, f.pub, x.xid);
+  let [fi0, ci0] = x.resume || [0, 0];
+  setState(x, 'sending');
+  x.done = x.meta.slice(0, fi0).reduce((a, m) => a + m.size, 0) + Math.min(ci0 * CHUNK, (x.meta[fi0] || { size: 0 }).size);
+  let tick = { t: performance.now(), b: x.done };
+  for (let fi = fi0; fi < x.files.length; fi++) {
+    const file = x.files[fi], n = chunksOf(file.size);
+    const start = fi === fi0 ? ci0 : 0;
+    ch.send(JSON.stringify({ t: 'file', fi, n, from: start }));
+    for (let ci = start; ci < n; ci++) {
+      if (ch.readyState !== 'open' || x.ch !== ch) return;
+      const plain = await file.slice(ci * CHUNK, Math.min(file.size, (ci + 1) * CHUNK)).arrayBuffer();
+      if (!x.digests[fi][ci]) x.digests[fi][ci] = new Uint8Array(await crypto.subtle.digest('SHA-256', plain));
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce(fi, ci), additionalData: aad(x.xid, fi, ci, n) }, key, plain);
+      await drained(ch);
+      if (ch.readyState !== 'open' || x.ch !== ch) return;
+      ch.send(ct);
+      x.done += plain.byteLength;
+      const now = performance.now();
+      if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; render(); }
+    }
+    ch.send(JSON.stringify({ t: 'end', fi, root: b64u(await rootOf(x.digests[fi], n, file)) }));
+  }
+  ch.send(JSON.stringify({ t: 'fin' }));
+  setState(x, 'sending', 'Finishing…');
+}
+// SHA-256 over the SHA-256 of every piece (works for files too big to hash in one go)
+async function rootOf(digests, n, file) {
+  const all = new Uint8Array(n * 32);
+  for (let ci = 0; ci < n; ci++) {
+    if (!digests[ci]) digests[ci] = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.slice(ci * CHUNK, Math.min(file.size, (ci + 1) * CHUNK)).arrayBuffer()));
+    all.set(digests[ci], ci * 32);
+  }
+  return crypto.subtle.digest('SHA-256', all);
+}
+
+// ---- receiving
+function onOffer(f, m) {
+  if (typeof m.xid !== 'string' || typeof m.sdp !== 'string' || !Array.isArray(m.files)) return;
+  let x = xfers.get(m.xid);
+  if (x && x.dir === 'in' && x.fid === f.id) { // the sender is resuming after a dropped link
+    if (x.state === 'done') { signal(f, { t: 'delivered', xid: x.xid }); return; }
+    if (x.state === 'asked') { x.sdp = m.sdp; return; }
+    return accept(x, m.sdp);
+  }
+  if (x) return;
+  const meta = m.files.slice(0, 5000).map(o => ({ name: cleanFile(o.name), size: Math.max(0, Number(o.size) || 0), type: String(o.type || '').slice(0, 100) }));
+  x = { xid: m.xid, dir: 'in', fid: f.id, meta, total: meta.reduce((a, o) => a + o.size, 0), done: 0, sdp: m.sdp,
+    got: meta.map(() => ({ ci: 0, digests: [], ok: null })), fi: 0, at: Date.now(), speed: 0 };
+  xfers.set(x.xid, x);
+  setState(x, 'asked');
+  buzz();
+}
+const cleanFile = s => (String(s || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'file').slice(0, 180);
+function decline(x) {
+  const f = friends[x.fid];
+  if (f) signal(f, { t: 'decline', xid: x.xid });
+  setState(x, 'declined');
+}
+async function accept(x, sdp) {
+  const f = friends[x.fid];
+  if (!f) return;
+  closePc(x);
+  setState(x, 'connecting', 'Connecting directly…');
+  const key = x.key || (x.key = await fileKey(f.id, f.pub, x.xid));
+  const pc = x.pc = new RTCPeerConnection({ iceServers: ICE });
+  watchPc(x, pc);
+  pc.ondatachannel = e => {
+    const ch = x.ch = e.channel;
+    ch.binaryType = 'arraybuffer';
+    let q = Promise.resolve(), cur = null; // pieces are handled strictly in order
+    const fail = why => { try { ch.send(JSON.stringify({ t: 'bad', why })); } catch (err) {} setState(x, 'failed', why); closePc(x); };
+    ch.onopen = () => setState(x, 'receiving');
+    ch.onclose = () => { if (x.ch === ch && x.state !== 'done') lost(x, 'Connection lost. It continues when the sender reconnects.'); };
+    let tick = { t: performance.now(), b: x.done };
+    ch.onmessage = e => { q = q.then(async () => {
+      if (x.ch !== ch || x.state === 'failed') return;
+      if (typeof e.data === 'string') {
+        const m = JSON.parse(e.data);
+        if (m.t === 'file') {
+          const g = x.got[m.fi];
+          if (!g || m.from !== g.ci) return fail('Pieces arrived out of order.');
+          cur = { fi: m.fi, n: m.n };
+          if (g.ok) return; // already complete (re-announced after a resume)
+          x.fi = m.fi;
+          await store.open(x.xid + '-' + m.fi, g.ci > 0);
+        } else if (m.t === 'end') {
+          const g = x.got[m.fi];
+          if (!g || g.ok) return;
+          await store.close(x.xid + '-' + m.fi);
+          const all = new Uint8Array(g.digests.length * 32);
+          g.digests.forEach((d, i) => all.set(d, i * 32));
+          g.ok = g.ci === cur.n && b64u(await crypto.subtle.digest('SHA-256', all)) === m.root;
+          if (!g.ok) return fail(`${x.meta[m.fi].name} failed its SHA-256 check.`);
+          g.digests = [];
+        } else if (m.t === 'fin') {
+          if (x.got.some(g => !g.ok)) return fail('Some files are missing.');
+          ch.send(JSON.stringify({ t: 'ok' }));
+          setState(x, 'done', 'Received and checked.');
+          buzz();
+          setTimeout(() => closePc(x), 1500);
+        }
+        return;
+      }
+      if (!cur) return fail('A piece arrived without its file.');
+      const g = x.got[cur.fi];
+      let plain;
+      try {
+        plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce(cur.fi, g.ci), additionalData: aad(x.xid, cur.fi, g.ci, cur.n) }, key, e.data);
+      } catch (err) { return fail('A piece failed its security check, so the transfer stopped.'); }
+      // Hash and count before handing the piece to the storage worker (that moves its memory away)
+      const len = plain.byteLength;
+      g.digests[g.ci] = new Uint8Array(await crypto.subtle.digest('SHA-256', plain));
+      await store.write(x.xid + '-' + cur.fi, g.ci * CHUNK, plain);
+      g.ci++;
+      x.done += len;
+      const now = performance.now();
+      if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; render(); }
+    }).catch(err => fail('Saving failed: ' + err.message)); };
+  };
+  try { await pc.setRemoteDescription({ type: 'offer', sdp }); } catch (e) { return setState(x, 'failed', 'Could not read the connection details.'); }
+  await pc.setLocalDescription(await pc.createAnswer());
+  await gather(pc);
+  if (x.pc !== pc) return;
+  await signal(f, { t: 'answer', xid: x.xid, sdp: pc.localDescription.sdp, resume: [x.fi, (x.got[x.fi] || { ci: 0 }).ci] });
+}
+
+// ---- where received files are kept until saved: the browser's private storage
+const store = (() => {
+  let w = null, n = 0, ok = null;
+  const pending = new Map();
+  const call = (op, args = {}, transfer) => new Promise((res, rej) => {
+    if (!w) { w = new Worker('/drop/store-worker.js'); w.onmessage = e => { const p = pending.get(e.data.rid); if (!p) return; pending.delete(e.data.rid); e.data.ok ? p.res(e.data.out) : p.rej(new Error(e.data.err)); }; }
+    const rid = ++n; pending.set(rid, { res, rej }); w.postMessage({ op, rid, ...args }, transfer || []);
+  });
+  return {
+    usable: async () => ok != null ? ok : (ok = await call('probe').then(() => true, () => false)),
+    open: (name, keep) => call('open', { name, keep }),
+    write: (name, offset, data) => call('write', { name, offset, data }, [data]),
+    close: name => call('close', { name }),
+    remove: name => call('delete', { name }),
+    list: () => call('list'),
+    file: async (name, realName, type) => {
+      const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('drop');
+      const blob = await (await d.getFileHandle(name)).getFile();
+      return new File([blob], realName, { type: type || blob.type });
+    },
+  };
+})();
+async function dropFiles(x) { if (x.dir === 'in') for (let i = 0; i < x.meta.length; i++) store.remove(x.xid + '-' + i).catch(() => {}); }
+async function filesOf(x) { return Promise.all(x.meta.map((m, i) => store.file(x.xid + '-' + i, m.name, m.type))); }
+async function saveAll(x, share) {
+  try {
+    const files = await filesOf(x);
+    if (share && navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); return; }
+    for (const fl of files) { download(fl); await sleep(400); }
+  } catch (e) { if (e.name !== 'AbortError') toast("Couldn't open the files: " + e.message); }
+}
+function download(file) {
+  const a = el('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// ---------------------------------------------------------------- page
+let toastTimer = null;
+function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4500); }
+function buzz() { try { navigator.vibrate && navigator.vibrate(60); } catch (e) {} }
+
+const STATE_TEXT = { asked: 'Wants to send you', connecting: 'Connecting…', waiting: 'Waiting', sending: 'Sending', receiving: 'Receiving',
+  lost: 'Paused', done: 'Done', declined: 'Declined', cancelled: 'Cancelled', failed: 'Failed' };
+
+function render() {
+  $('relay').className = 'dot ' + (relayUp ? 'on' : '');
+  $('relayText').textContent = relayUp ? 'Online' : 'Connecting…';
+  $('meName').textContent = me ? me.name : '';
+  // friends: rebuilt only when something about them changed (a rebuild under a finger loses the tap)
+  const list = $('friends');
+  const fs = Object.values(friends).sort((a, b) => a.name.localeCompare(b.name));
+  $('noFriends').hidden = fs.length > 0;
+  const fsig = JSON.stringify(fs.map(f => [f.id, f.name, f.confirmed, online(f.id)]));
+  if (fsig !== friendsSig) { friendsSig = fsig; list.textContent = ''; } else fs.length = 0;
+  for (const f of fs) {
+    const li = el('li', 'friend');
+    const dot = el('span', 'dot ' + (online(f.id) ? 'on' : ''));
+    const info = el('div', 'who');
+    info.append(el('b', '', f.name), el('small', '', !f.confirmed ? 'Waiting for them to confirm…' : online(f.id) ? 'Has Drop open' : 'Not open right now'));
+    const send = el('button', 'btn', 'Send');
+    send.disabled = !f.confirmed;
+    send.addEventListener('click', () => { pickFor = f.id; $('pick').value = ''; $('pick').click(); });
+    const more = el('button', 'iconbtn', '×');
+    more.setAttribute('aria-label', `Remove ${f.name}`);
+    more.addEventListener('click', () => removeFriend(f));
+    li.append(dot, info, send, more);
+    list.append(li);
+  }
+  // transfers: a card is rebuilt only when its state changes; progress is updated in place
+  const xl = $('xfers');
+  const xs = [...xfers.values()].sort((a, b) => b.at - a.at);
+  $('noXfers').hidden = xs.length > 0;
+  for (const [xid, c] of cards) if (!xfers.has(xid)) { c.el.remove(); cards.delete(xid); }
+  xs.forEach((x, i) => {
+    const key = `${x.state}|${x.note}|${(friends[x.fid] || {}).name}`;
+    let c = cards.get(x.xid);
+    if (!c || c.key !== key) {
+      const fresh = { key, el: card(x) };
+      if (c) c.el.replaceWith(fresh.el);
+      c = fresh; cards.set(x.xid, c);
+    }
+    if (xl.children[i] !== c.el) xl.insertBefore(c.el, xl.children[i] || null);
+    progress(x, c.el);
+  });
+}
+let friendsSig = '';
+const cards = new Map(); // xid -> { key, el }
+const pctOf = x => x.total ? Math.min(100, Math.round(100 * x.done / x.total)) : (x.state === 'done' ? 100 : 0);
+function statusText(x) {
+  let s = STATE_TEXT[x.state] || x.state;
+  if ((x.state === 'sending' || x.state === 'receiving') && !x.note) s += ` · ${pctOf(x)}%` + (x.speed ? ` · ${fmtSize(Math.round(x.speed))}/s` : '');
+  if (x.note) s += ` · ${x.note}`;
+  return s;
+}
+function progress(x, c) {
+  const fill = c.querySelector('.bar i'), st = c.querySelector('.x-status');
+  if (fill) fill.style.width = pctOf(x) + '%';
+  if (st) { const t = statusText(x); if (st.textContent !== t) st.textContent = t; }
+}
+function card(x) {
+  const f = friends[x.fid] || { name: 'Someone' };
+  const c = el('div', 'xfer ' + x.state);
+  const head = el('div', 'x-head');
+  head.append(el('b', '', x.dir === 'out' ? `To ${f.name}` : `From ${f.name}`),
+    el('small', '', `${x.meta.length} ${x.meta.length === 1 ? 'file' : 'files'} · ${fmtSize(x.total)}`));
+  c.append(head);
+  const names = el('div', 'x-names', x.meta.slice(0, 3).map(m => m.name).join(', ') + (x.meta.length > 3 ? ` and ${x.meta.length - 3} more` : ''));
+  c.append(names);
+  if (['sending', 'receiving', 'lost', 'connecting', 'waiting', 'done'].includes(x.state) || x.done) {
+    const bar = el('div', 'bar'), fill = el('i');
+    bar.append(fill); c.append(bar);
+  }
+  c.append(el('div', 'x-status', statusText(x)));
+  const row = el('div', 'x-actions');
+  const btn = (text, cls, fn) => { const b = el('button', 'btn ' + cls, text); b.addEventListener('click', fn); row.append(b); return b; };
+  if (x.state === 'asked') {
+    btn('Accept', '', () => accept(x, x.sdp));
+    btn('Decline', 'quiet', () => decline(x));
+  }
+  if (x.dir === 'in' && x.state === 'done') {
+    const canShare = !!(navigator.canShare && navigator.share);
+    if (canShare) btn(isIOS ? 'Save to Photos / Files' : 'Share / Save to Gallery', '', () => saveAll(x, true));
+    btn('Download', canShare ? 'quiet' : '', () => saveAll(x, false));
+    btn('Clear', 'quiet', () => { dropFiles(x); xfers.delete(x.xid); render(); });
+  }
+  if (x.dir === 'out' && (x.state === 'lost' || x.state === 'waiting')) btn('Try again', '', () => sendOffer(x));
+  if (['connecting', 'waiting', 'sending', 'receiving', 'lost'].includes(x.state)) {
+    btn('Cancel', 'quiet', () => { const fr = friends[x.fid]; if (fr) signal(fr, { t: 'cancel', xid: x.xid }); closePc(x); setState(x, 'cancelled'); dropFiles(x); });
+  }
+  if (['declined', 'cancelled', 'failed'].includes(x.state) || (x.dir === 'out' && x.state === 'done')) {
+    btn('Clear', 'quiet', () => { dropFiles(x); xfers.delete(x.xid); render(); });
+  }
+  if (row.childElementCount) c.append(row);
+  return c;
+}
+
+async function removeFriend(f) {
+  if (!confirm(`Remove ${f.name}? You won't be able to send each other files until you add each other again.`)) return;
+  await signal(f, { t: 'bye' });
+  delete friends[f.id];
+  keyCache.delete(f.id);
+  await saveFriends();
+  render();
+}
+
+// File picker
+let pickFor = null;
+$('pick').addEventListener('change', e => {
+  const f = friends[pickFor];
+  if (f && e.target.files.length) startSend(f, e.target.files);
+});
+
+// Add-friend sheet: our code, or scan theirs
+const addSheet = $('addSheet');
+function openAdd() {
+  invite = { token: rand(12), until: Date.now() + 10 * 60 * 1000 };
+  try {
+    const qr = qrcode(0, 'M'); qr.addData(inviteUrl()); qr.make();
+    $('myQr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  } catch (e) { $('myQr').textContent = 'QR code unavailable.'; }
+  $('myCodeName').textContent = me.name;
+  if (addSheet.showModal) addSheet.showModal(); else addSheet.setAttribute('open', '');
+}
+function closeAdd() { invite = null; if (addSheet.open) addSheet.close(); }
+$('addBtn').addEventListener('click', openAdd);
+$('addClose').addEventListener('click', closeAdd);
+addSheet.addEventListener('close', () => { invite = null; stopScanner(); });
+$('copyInvite').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(inviteUrl()); toast('Link copied. It works for 10 minutes while this code is open.'); }
+  catch (e) { toast("Couldn't copy. Let them scan the code instead."); }
+});
+
+// QR scanner (BarcodeDetector where available, else jsQR, like the remote)
+let camStream = null, scanning = false;
+const loadScript = src => new Promise((res, rej) => {
+  if (document.querySelector(`script[src="${src}"]`)) return res();
+  const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s);
+});
+function stopScanner() { scanning = false; if (camStream) camStream.getTracks().forEach(t => t.stop()); camStream = null; $('scanner').hidden = true; }
+async function openScanner() {
+  const msg = $('scanMsg');
+  msg.textContent = "Point at your friend's Drop code";
+  $('scanner').hidden = false;
+  try { camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
+  catch (e) { msg.textContent = 'Camera access is off. Allow the camera for this site, or ask your friend to send their link.'; return; }
+  const cam = $('cam'); cam.srcObject = camStream; try { await cam.play(); } catch (e) {}
+  let detector = null;
+  if ('BarcodeDetector' in window) { try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) {} }
+  if (!detector) { try { await loadScript('/vendor/jsQR-1.4.0.js'); } catch (e) { msg.textContent = "Couldn't load the scanner."; return; } }
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  scanning = true;
+  const tick = async () => {
+    if (!scanning) return;
+    let text = null;
+    if (cam.readyState >= 2 && cam.videoWidth) {
+      try {
+        if (detector) { const c = await detector.detect(cam); text = c[0] && c[0].rawValue; }
+        else {
+          const s = Math.min(1, 720 / Math.max(cam.videoWidth, cam.videoHeight));
+          canvas.width = Math.round(cam.videoWidth * s); canvas.height = Math.round(cam.videoHeight * s);
+          ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
+          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+          text = code && code.data;
+        }
+      } catch (e) {}
+    }
+    if (text) {
+      const o = parseInvite(text);
+      if (o) { stopScanner(); closeAdd(); useInvite(o); return; }
+      msg.textContent = "That isn't a Drop code.";
+    }
+    setTimeout(tick, 120);
+  };
+  tick();
+}
+$('scanBtn').addEventListener('click', openScanner);
+$('scanClose').addEventListener('click', stopScanner);
+
+// Name
+$('nameBtn').addEventListener('click', async () => {
+  const n = cleanName(prompt('Name this device (your friends see it):', me.name));
+  if (!n || n === me.name) return;
+  me.name = n; await idb.set('me', me); announce(); render();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (scanning) stopScanner(); return; }
+  announce(); keepAwake();
+  for (const x of xfers.values()) if (x.dir === 'out' && x.state === 'lost') sendOffer(x); // back from the background
+});
+setInterval(render, 5000); // presence dots age out
+
+// ---------------------------------------------------------------- start
+async function start() {
+  if (!window.RTCPeerConnection || !window.crypto || !crypto.subtle || !window.indexedDB) {
+    $('unsupported').hidden = false; return;
+  }
+  await loadMe();
+  if (!me) {
+    $('setup').hidden = false;
+    const guess = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Laptop';
+    $('setupName').value = guess;
+    await new Promise(res => $('setupForm').addEventListener('submit', e => { e.preventDefault(); if (cleanName($('setupName').value)) res(); }));
+    await makeMe(cleanName($('setupName').value));
+    $('setup').hidden = true;
+  }
+  $('main').hidden = false;
+  if (!(await store.usable())) toast("This browser can't keep received files (private window?). You can still send.");
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  // Leftovers from an earlier visit that were never saved
+  store.list().then(names => names.forEach(n => store.remove(n).catch(() => {}))).catch(() => {});
+  connectRelay();
+  render();
+  const inv = parseInvite(location.hash);
+  if (inv) { history.replaceState(null, '', location.pathname); useInvite(inv); }
+}
+window.addEventListener('hashchange', () => { const inv = parseInvite(location.hash); if (inv && me) { history.replaceState(null, '', location.pathname); useInvite(inv); } });
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
+start();
+window.__drop = { xfers, friends: () => friends, me: () => me, send: (fid, files) => startSend(friends[fid], files), inviteUrl: () => (invite ? inviteUrl() : null) }; // for debugging in the console
+})();

@@ -1,7 +1,7 @@
 // Phone Remote service worker: makes the app installable and lets it open
 // instantly (and offline). The page itself is fetched fresh when online so
 // updates arrive on the next launch; libraries and icons come from the cache.
-const CACHE = 'phone-remote-v15';
+const CACHE = 'phone-remote-v16';
 const KEEP = [CACHE, 'pr-art'];  // pr-art: Now playing covers, managed by the page
 const SHELL = [
   '/',
@@ -31,29 +31,32 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  // The page: network first (fresh code), cache when offline
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin) return;
+  const path = url.pathname;
+  if (path.startsWith('/download/')) return; // the laptop app zip: always the latest, never cached here
+  // Pages: network first (fresh code), cache when offline. The remote and Drop are separate pages.
   if (req.mode === 'navigate') {
+    const page = path.startsWith('/drop') ? '/drop/' : '/';
     e.respondWith(
       fetch(req)
-        .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put('/', copy)); return res; })
-        .catch(() => caches.match('/'))
+        .then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(page, copy)); } return res; })
+        .catch(() => caches.match(page))
     );
     return;
   }
-  // The app's own files change without a new name: network first, cache when offline
-  const path = new URL(req.url).pathname;
-  if (['/app.js', '/style.css', '/theme-boot.js'].includes(path)) {
-    e.respondWith(
-      fetch(req)
-        .then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); } return res; })
-        .catch(() => caches.match(req))
-    );
+  // Libraries (version in the name) and icons: cache first, and keep what was fetched
+  if (path.startsWith('/vendor/') || path.startsWith('/icons/')) {
+    e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+      return res;
+    })));
     return;
   }
-  // Libraries (versioned names) and icons: cache first, and keep what was fetched
-  e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
-    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
-    return res;
-  })));
+  // Everything else is the apps' own code, which changes without a new name: network first
+  e.respondWith(
+    fetch(req)
+      .then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); } return res; })
+      .catch(() => caches.match(req))
+  );
 });

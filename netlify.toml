@@ -38,6 +38,17 @@
   [headers.values]
     Cache-Control = "no-cache"
 
+# Drop (phone-to-phone sharing): its own files keep their names between versions
+[[headers]]
+  for = "/drop/*"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/drop/manifest.webmanifest"
+  [headers.values]
+    Content-Type = "application/manifest+json"
+
 # The service worker must always be re-checked so app updates reach installed copies
 [[headers]]
   for = "/sw.js"
