@@ -1782,7 +1782,7 @@ function airMotion(e) {
   const dead = v => Math.abs(v) < 1.5 ? 0 : v - Math.sign(v) * 1.5; // ignore the hand's tremor
   yaw = dead(yaw); pitch = dead(pitch);
   const k = 16 * parseFloat(sens.value); // pixels per degree
-  accX += -yaw * dt * k; accY += -pitch * dt * k;
+  accX += yaw * dt * k; accY += -pitch * dt * k; // turning the phone right moves the cursor right (checked on a real phone)
   schedule();
 }
 function padNote(text) { const l = $('lat'); l.hidden = false; l.textContent = text; setTimeout(() => renderLat(), 4000); }
