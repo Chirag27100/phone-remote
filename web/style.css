@@ -694,3 +694,12 @@ dialog.sheet { border-radius:var(--r-xl) var(--r-xl) 0 0; }
 @media (orientation: landscape) and (max-height: 560px) {
   #settingsBtn, #powerBtn { width:38px; height:38px; }
 }
+
+/* Brightness (Settings) */
+.bright-list { display:grid; gap:12px; }
+.bright-row { display:grid; gap:12px; padding:16px 18px; border-radius:var(--r-xl); background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); }
+.br-head { display:flex; align-items:center; gap:12px; }
+.br-head b { flex:1; min-width:0; font-size:15.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.br-pct { font-size:22px; font-weight:750; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+.bright-row input[type=range] { width:100%; margin:0; accent-color:var(--accent); height:28px; }
+.br-note { color:var(--muted); font-size:13px; }

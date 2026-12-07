@@ -14,3 +14,4 @@ winrt-Windows.Data.Xml.Dom>=2.0  # builds those notifications
 cryptography>=44,<46
 pyopenssl>=24.3,<25.2
 psutil>=5.9  # battery, CPU and memory for the laptop status card
+comtypes>=1.4  # Windows' brightness control (WMI) for agent/brightness.py

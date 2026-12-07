@@ -68,6 +68,7 @@
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
   <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.3-1-1.6-1-2.6 0-.8.6-1.4 1.5-1.4H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M20.5 3.5 10 14"/><path d="M20.5 3.5 14 20.5l-4-6.5-6.5-4z"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19.5h20"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 8h3v3H8zM13 13h3v3h-3zM13 8h3M8 13v3"/></symbol>
 </svg>
 
@@ -465,6 +466,7 @@
     <p class="label list-label">Settings</p>
     <div class="list">
       <button class="lrow" data-page="pgPad" type="button"><svg class="ic"><use href="#i-pad"/></svg><span class="row-text"><b>Touchpad and scrolling</b><small>Speed, game mouse, natural scrolling</small></span><svg class="ic chev"><use href="#i-right"/></svg></button>
+      <button class="lrow" data-page="pgBright" type="button"><svg class="ic"><use href="#i-sun"/></svg><span class="row-text"><b>Brightness</b><small>Laptop screen and monitors</small></span><svg class="ic chev"><use href="#i-right"/></svg></button>
       <button class="lrow" data-page="pgLook" type="button"><svg class="ic"><use href="#i-palette"/></svg><span class="row-text"><b>App theme</b><small id="themeSub">System default</small></span><svg class="ic chev"><use href="#i-right"/></svg></button>
       <button class="lrow" data-page="pgNotify" type="button"><svg class="ic"><use href="#i-bell"/></svg><span class="row-text"><b>Notifications</b><small>On this device and on the laptop</small></span><svg class="ic chev"><use href="#i-right"/></svg></button>
       <button class="lrow" data-page="pgPair" type="button"><svg class="ic"><use href="#i-scan"/></svg><span class="row-text"><b>Pair another device</b><small>Show this laptop's code</small></span><svg class="ic chev"><use href="#i-right"/></svg></button>
@@ -488,6 +490,11 @@
       <label class="row"><span class="grow">Natural scrolling<span class="sub">Content follows your fingers, like on a phone</span></span>
         <input type="checkbox" class="switch" id="natural" checked></label>
     </div>
+  </div>
+
+  <div class="sheet-body spage" id="pgBright" data-title="Brightness" hidden>
+    <div class="bright-list" id="brightList"></div>
+    <p class="section-note">Monitors are changed over their cable (DDC/CI). If one says it can't be changed, turn on DDC/CI in the monitor's own menu. TVs and some docks don't pass it through.</p>
   </div>
 
   <div class="sheet-body spage" id="pgLook" data-title="App theme" hidden>

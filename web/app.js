@@ -324,6 +324,7 @@ function fromLaptop(m) {
   if (m.fan !== undefined) onFan(m);
   if (m.mixer) renderMixer(m.mixer);
   if (m.stat) renderStatus(m.stat);
+  if (m.bright) onBright(m.bright);
   if (m.sub) subAck[m.sub] = m.on ? Date.now() : 0; // the laptop will push this tab's changes
   if (m.pong && pings[m.pong]) {
     rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
@@ -468,6 +469,58 @@ function setPage(id, back = false) {
   $('sheetTitle').textContent = p.dataset.title || (laptopName || 'Your laptop');
   $('sheetBack').hidden = id === 'pgMain';
   sheet.scrollTop = 0;
+  if (id === 'pgBright') askBright();
+}
+// ---- brightness: the laptop's screen and monitors (Settings > Brightness)
+function brightNote(text) { $('brightList').innerHTML = ''; const p = document.createElement('p'); p.className = 'empty'; p.textContent = text; $('brightList').append(p); }
+function askBright() {
+  if (!(isDirect() || (relayUp && agentOnline))) { brightNote('Connect to the laptop first.'); return; }
+  brightNote('Reading your screens…');
+  send({ t: 'bright' });
+  clearTimeout(askBright.timer);
+  askBright.timer = setTimeout(() => { if ($('brightList').querySelector('.empty')) brightNote("The laptop didn't answer. If this keeps happening, run install.bat on it again (older laptop app)."); }, 8000);
+}
+function onBright(b) {
+  if (b.list) {
+    clearTimeout(askBright.timer);
+    const box = $('brightList'); box.innerHTML = '';
+    if (!b.list.length) { brightNote('No screens found that can be dimmed from here.'); return; }
+    for (const d of b.list) {
+      const row = document.createElement('div'); row.className = 'bright-row'; row.dataset.id = d.id;
+      const head = document.createElement('div'); head.className = 'br-head';
+      head.innerHTML = `<span class="round"><svg class="ic"><use href="#i-${d.kind === 'laptop' ? 'laptop' : 'desktop'}"/></svg></span>`;
+      const name = document.createElement('b'); name.textContent = d.name;
+      const pct = document.createElement('span'); pct.className = 'br-pct';
+      head.append(name, pct);
+      row.append(head);
+      if (d.value == null) {
+        const n = document.createElement('small'); n.className = 'br-note';
+        n.textContent = "Can't be changed from here. Turn on DDC/CI in the monitor's menu.";
+        row.append(n);
+      } else {
+        pct.textContent = d.value + '%';
+        const r = document.createElement('input'); r.type = 'range'; r.min = 0; r.max = 100; r.step = 1; r.value = d.value;
+        r.setAttribute('aria-label', `${d.name} brightness`);
+        let last = 0, timer = null;
+        const push = () => { last = Date.now(); send({ t: 'bright', id: d.id, v: +r.value }); };
+        r.addEventListener('input', () => {
+          pct.textContent = r.value + '%';
+          clearTimeout(timer);
+          if (Date.now() - last > 150) push(); else timer = setTimeout(push, 150); // follow the finger, without flooding a slow monitor
+        });
+        r.addEventListener('change', () => { clearTimeout(timer); push(); });
+        const n = document.createElement('small'); n.className = 'br-note'; n.hidden = true;
+        row.append(r, n);
+      }
+      box.append(row);
+    }
+  }
+  if (b.set) {
+    const row = $('brightList').querySelector(`.bright-row[data-id="${CSS.escape(b.set.id)}"]`);
+    if (!row) return;
+    const n = row.querySelector('.br-note');
+    if (n) { n.hidden = !b.set.err; n.textContent = b.set.err || ''; }
+  }
 }
 $$('#sheet [data-page]').forEach(b => b.addEventListener('click', () => setPage(b.dataset.page)));
 $('sheetBack').addEventListener('click', () => setPage('pgMain', true));

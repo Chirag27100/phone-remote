@@ -67,8 +67,9 @@ import power  # lock, sleep, hibernate, sign out, restart, shut down (agent/powe
 import session  # is the laptop locked? (agent/session.py)
 import fan  # ASUS fan mode through the admin helper tasks (agent/fan.py)
 import notify  # Windows notifications: things that arrived from the phone (agent/notify.py)
+import brightness  # laptop screen and monitor brightness (agent/brightness.py)
 
-SHARE_COMMANDS = ("notify", "open", "clip", "getclip", "getclipimg", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status")
+SHARE_COMMANDS = ("notify", "open", "clip", "getclip", "getclipimg", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status", "bright")
 
 APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
 
@@ -282,6 +283,9 @@ class Agent:
         self.peers = {}  # session id -> RTCPeerConnection
         # Open-apps work blocks (UI Automation is COM), so it gets its own thread
         self.apps_pool = ThreadPoolExecutor(1, thread_name_prefix="apps", initializer=self._apps_init)
+        self.bright_pool = ThreadPoolExecutor(1, thread_name_prefix="bright")  # monitors answer slowly (DDC/CI)
+        self.bright_want = {}  # screen id -> the newest value asked for (a dragged slider sends many)
+        self.bright_busy = False
         self.exe_paths = {}  # exe name -> full path, for icons
         self.tab_cache = {}  # browser window -> (title, when read, tabs)
         self.lanes = {}  # fast-lane id -> pointer.Lane
@@ -719,6 +723,23 @@ class Agent:
                 self.kick("np")  # show the new position right away
             elif t == "status":
                 reply({"stat": await run(power.laptop_status)})
+            elif t == "bright":  # screen brightness: list the screens, or set one
+                if "id" not in msg:
+                    reply({"bright": {"list": await self.loop.run_in_executor(self.bright_pool, brightness.displays)}})
+                    return
+                self.bright_want[str(msg["id"])[:80]] = msg.get("v", 0)
+                if self.bright_busy:
+                    return  # the running loop below picks up the newest value
+                self.bright_busy = True
+                try:
+                    while self.bright_want:
+                        did, v = self.bright_want.popitem()
+                        res = await self.loop.run_in_executor(self.bright_pool, brightness.set_brightness, did, v)
+                        if "err" in res:
+                            log.info("Brightness %s: %s", did, res["err"])
+                        reply({"bright": {"set": res}})
+                finally:
+                    self.bright_busy = False
         except Exception:
             log.exception("Share/media command %s failed", t)
             reply({"shareError": t})
