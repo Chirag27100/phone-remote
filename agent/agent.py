@@ -27,7 +27,29 @@ from concurrent.futures import ThreadPoolExecutor
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-import paho.mqtt.client as mqtt
+
+def _normal_priority():
+    """Task Scheduler starts tasks at "below normal" priority (CPU, disk and memory). Right
+    after a cold boot, with everything else starting too, that left the agent loading for
+    minutes, so the phone saw "Laptop offline". It also slows the cursor when the laptop is
+    busy. Ask for normal priority before loading the heavy libraries below."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        k32, ntdll = ctypes.windll.kernel32, ctypes.windll.ntdll
+        proc = k32.GetCurrentProcess()
+        k32.SetPriorityClass(proc, 0x20)  # NORMAL_PRIORITY_CLASS
+        io, mem = ctypes.c_ulong(2), ctypes.c_ulong(5)  # normal I/O priority, normal memory priority
+        ntdll.NtSetInformationProcess(proc, 33, ctypes.byref(io), 4)   # ProcessIoPriority
+        ntdll.NtSetInformationProcess(proc, 39, ctypes.byref(mem), 4)  # ProcessPagePriority
+    except Exception:
+        pass
+
+
+_normal_priority()
+
+import paho.mqtt.client as mqtt  # noqa: E402  (after the priority bump on purpose)
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pynput.keyboard import Controller as KeyboardController
@@ -100,9 +122,9 @@ _rtc = None
 
 
 def rtc():
-    """The WebRTC library (aiortc), loaded the first time a phone asks for a direct
-    link. It is the agent's biggest library (~40 MB of memory with its media
-    toolkit), and most of the day no phone is connected, so it isn't loaded at start."""
+    """The WebRTC library (aiortc). It is the agent's biggest library (~40 MB of memory
+    with its media toolkit). It is loaded in the background a few seconds after start
+    (see run_async), so a phone opening the remote doesn't wait ~1.5 s for it."""
     global _rtc
     if _rtc is None:
         import aioice
@@ -122,6 +144,13 @@ def rtc():
         _rtc = aiortc
         log.info("Direct-link library loaded")
     return _rtc
+
+
+def _preload_rtc():
+    try:
+        rtc()
+    except Exception as e:  # it loads again on demand
+        log.warning("Couldn't preload the direct-link library: %s", e)
 
 
 def b64u(data: bytes) -> str:
@@ -1062,6 +1091,9 @@ class Agent:
         self.client.will_set(self.status_topic, self.status(False), qos=1, retain=True)
         self.client.connect_async(BROKER_HOST, BROKER_PORT, keepalive=30)
         self.client.loop_start()  # relay runs on its own thread, reconnecting as needed
+        # Load the direct-link library ahead of time, off the main loop: the first phone to
+        # connect then gets its direct link ~1.5 s sooner.
+        self.loop.call_later(4, lambda: self.loop.run_in_executor(None, _preload_rtc))
         # Re-announce "online" regularly. When the agent is restarted, the relay
         # publishes the old copy's "offline" notice up to ~45 s later, overwriting
         # the new copy's "online" one; phones that connect then would think the
@@ -1136,7 +1168,7 @@ def register_task() -> int:
     <Enabled>true</Enabled>
     <Hidden>true</Hidden>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>7</Priority>
+    <Priority>4</Priority>
     <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
   </Settings>
   <Actions Context="Author">

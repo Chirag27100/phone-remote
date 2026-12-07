@@ -219,7 +219,7 @@ async function startDirect() {
   // Send the offer once candidates are gathered (or after 2 s, whichever is first)
   await new Promise(res => {
     if (conn.iceGatheringState === 'complete') return res();
-    const t = setTimeout(res, 2000);
+    const t = setTimeout(res, 1000); // on Wi-Fi the useful candidates are in well before this
     conn.addEventListener('icegatheringstatechange', () => { if (conn.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
   });
   if (pc !== conn) return;
@@ -385,12 +385,31 @@ setInterval(() => {
 window.__remoteState = () => ({ relayUp, agentOnline, rtt, direct: isDirect(),
   pc: pc && pc.connectionState, ice: pc && pc.iceConnectionState, dc: dc && dc.readyState,
   fast: isFast(), lane: { ...lane }, laneStats });
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
-  if (client && !client.connected) client.reconnect();
+// Back in the app. Phones freeze pages in the background, and the connections usually come
+// back looking open but dead: the relay watchdog would only notice after ~12 s, and the
+// direct link even later. So after a real break, start a fresh relay connection at once,
+// and check the direct link with a ping: no answer within 1.5 s and it is rebuilt.
+let hiddenAt = 0, probeTimer = null;
+function probeDirect() {
+  clearTimeout(probeTimer);
+  if (!isDirect()) { startDirect(); return; }
+  const asked = Date.now();
   ping();
-  if (!isDirect()) startDirect(); // iOS drops connections in the background
-});
+  probeTimer = setTimeout(() => {
+    if (isDirect() && lastPong < asked) { closeDirect(); render(); startDirect(); }
+  }, 1500);
+}
+function resume() {
+  if (document.hidden) return;
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  hiddenAt = 0;
+  if (client && (away > 8000 || !client.connected)) { relaySince = Date.now(); connectRelay(); }
+  ping();
+  probeDirect(); // iOS drops connections in the background
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else resume(); });
+window.addEventListener('pageshow', e => { if (e.persisted) { hiddenAt = hiddenAt || 1; resume(); } }); // restored from the back/forward cache
+window.addEventListener('online', () => { relaySince = Date.now(); connectRelay(); probeDirect(); }); // network came back (Wi-Fi switch)
 render();
 start();
 
