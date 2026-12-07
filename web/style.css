@@ -1,32 +1,32 @@
   /* ================= tokens ================= */
   :root {
-    --bg:#F2F3F5; --surface:#FFFFFF; --raised:#E8EAEE; --line:#DFE2E7;
-    --ink:#15171A; --muted:#656C77; --faint:#A3A9B2;
-    --accent:#2F6BFF; --accent-ink:#FFFFFF; --accent-soft:#E3EBFF;
-    --ok:#1F9D55; --warn:#D98E04; --bad:#D93F3F;
-    --pad:#FFFFFF; --pad-dot:rgba(21,23,26,.13); --pad-glow:rgba(47,107,255,.16);
-    --r-lg:22px; --r-md:16px; --r-sm:12px;
+    --bg:#F4F4F6; --surface:#FFFFFF; --raised:#EEEEF2; --line:#E5E5EA;
+    --ink:#111114; --muted:#6C6C75; --faint:#A6A6AF;
+    --accent:#7A3CFF; --accent-ink:#FFFFFF; --accent-soft:#EFE7FF;
+    --ok:#139C55; --warn:#D98E04; --bad:#E0464B; --ok-soft:#E2F5EA; --blue:#2F7CF6; --blue-soft:#E4EEFF;
+    --pad:#FFFFFF; --pad-dot:rgba(17,17,20,.12); --pad-glow:rgba(122,60,255,.16);
+    --r-xl:26px; --r-lg:24px; --r-md:18px; --r-sm:14px;
     --press:scale(.96);
     --sb:#1C1F24; /* behind the iPhone status bar (its text is white in a Home Screen app) */
   }
   /* Dark: when the phone is in dark mode (theme = Auto), or when Dark is chosen in Settings */
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg:#16181C; --surface:#202328; --raised:#2A2E34; --line:#30343B;
-      --ink:#EEF0F3; --muted:#9AA1AB; --faint:#5E646D;
-      --accent:#6A95FF; --accent-ink:#0E1420; --accent-soft:#25314A;
-      --ok:#3CC47A; --warn:#F0B43C; --bad:#F06A6A;
-      --pad:#1C1F23; --pad-dot:rgba(238,240,243,.12); --pad-glow:rgba(106,149,255,.20);
+      --bg:#0A0A0C; --surface:#16161A; --raised:#232328; --line:#26262C;
+      --ink:#F5F5F7; --muted:#9A9AA3; --faint:#5C5C66;
+      --accent:#A472FF; --accent-ink:#0E0818; --accent-soft:#2A1F40;
+      --ok:#3DCB80; --warn:#F0B43C; --bad:#FF6B70; --ok-soft:#13281C; --blue:#5B9BFF; --blue-soft:#15223A;
+      --pad:#121216; --pad-dot:rgba(245,245,247,.10); --pad-glow:rgba(164,114,255,.22);
       --sb:transparent;
       color-scheme:dark;
     }
   }
   :root[data-theme="dark"] {
-    --bg:#16181C; --surface:#202328; --raised:#2A2E34; --line:#30343B;
-    --ink:#EEF0F3; --muted:#9AA1AB; --faint:#5E646D;
-    --accent:#6A95FF; --accent-ink:#0E1420; --accent-soft:#25314A;
-    --ok:#3CC47A; --warn:#F0B43C; --bad:#F06A6A;
-    --pad:#1C1F23; --pad-dot:rgba(238,240,243,.12); --pad-glow:rgba(106,149,255,.20);
+    --bg:#0A0A0C; --surface:#16161A; --raised:#232328; --line:#26262C;
+    --ink:#F5F5F7; --muted:#9A9AA3; --faint:#5C5C66;
+    --accent:#A472FF; --accent-ink:#0E0818; --accent-soft:#2A1F40;
+    --ok:#3DCB80; --warn:#F0B43C; --bad:#FF6B70; --ok-soft:#13281C; --blue:#5B9BFF; --blue-soft:#15223A;
+    --pad:#121216; --pad-dot:rgba(245,245,247,.10); --pad-glow:rgba(164,114,255,.22);
     --sb:transparent;
     color-scheme:dark;
   }
@@ -573,3 +573,124 @@
 
   /* Image from the laptop's clipboard */
   .clip-img { display:block; max-width:100%; max-height:260px; justify-self:start; border-radius:var(--r-sm); box-shadow:inset 0 0 0 1px var(--line); }
+
+/* ================= calm, clean look (shared with Drop) ================= */
+.label { margin:0; font-size:12px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+.key { border-radius:var(--r-md); background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); }
+.key:active, .key.down { background:var(--raised); }
+.key.primary { box-shadow:none; }
+.btn { border-radius:999px; background:var(--ink); color:var(--bg); font-weight:650; }
+.btn.quiet { background:var(--raised); color:var(--ink); }
+.btn.danger { background:none; color:var(--bad); }
+.key.primary.play, .btn.primary { background:var(--accent); color:var(--accent-ink); }
+.field input { border-radius:var(--r-md); }
+.panel, .sh-card, .np, .timer-box, .app, .mix-row { border-radius:var(--r-xl); }
+.pw { border-radius:var(--r-lg); }
+.group { border-radius:var(--r-lg); }
+.seg { border-radius:999px; padding:4px; }
+.seg button { border-radius:999px; font-weight:600; }
+.prev-btn { border-radius:999px; }
+#pad, #strip { border-radius:var(--r-xl); }
+.conn { height:32px; padding:0 12px 0 11px; border-radius:999px; font-size:12.5px; font-weight:550; color:var(--muted); }
+.conn .dot { width:7px; height:7px; }
+#settingsBtn { width:42px; height:42px; border-radius:50%; background:var(--accent); color:var(--accent-ink); }
+#powerBtn { width:42px; height:42px; border-radius:50%; background:var(--raised); color:var(--ink); }
+#settingsBtn .ic, #powerBtn .ic { width:21px; height:21px; }
+.mode-title { display:none; }
+.scanbtn { border-radius:999px; }
+.onb h1 { font-weight:750; letter-spacing:-.03em; }
+.typer .field input { border-radius:999px; padding:0 18px; }
+.apps-head input { border-radius:999px; padding:0 18px; }
+
+/* Phones held upright: big title for the mode, and the modes as a row of round buttons */
+@media (max-width: 899px) and (orientation: portrait) {
+  #app { grid-template-columns:minmax(0, 1fr); }
+  .top { min-height:50px; gap:8px; min-width:0; }
+  .mode-title { display:block; margin:0 0 0 4px; font-size:26px; line-height:1.1; font-weight:750; letter-spacing:-.03em;
+    white-space:nowrap; flex:none; } /* the status pill gives way, not the title */
+  .top .spacer { min-width:4px; }
+  .conn { flex:0 1 auto; min-width:0; }
+  #themeBtn { display:none; } /* the theme is in Settings */
+  .modes { background:none; padding:2px 0 0; display:flex; justify-content:center; align-items:center; gap:12px; }
+  .modes .thumb { display:none; }
+  .modes button { width:52px; height:52px; flex:none; border-radius:50%; background:var(--raised); color:var(--muted);
+    font-size:0; gap:0; transition:width .2s, height .2s, background .2s, color .2s; }
+  .modes button .ic { width:23px; height:23px; }
+  .modes button[aria-selected="true"] { width:62px; height:62px; background:var(--ink); color:var(--bg); }
+}
+
+/* Sheets: slide up, grab handle, stop below the iPhone status bar */
+dialog.sheet { border-radius:var(--r-xl) var(--r-xl) 0 0; }
+@media (min-width: 600px) { dialog.sheet { border-radius:var(--r-xl); } }
+@media (max-width: 599px) {
+  dialog.sheet { max-height:calc(100vh - env(safe-area-inset-top) - 14px); max-height:calc(100dvh - env(safe-area-inset-top) - 14px); }
+  dialog.sheet.tall { height:calc(100vh - env(safe-area-inset-top) - 14px); height:calc(100dvh - env(safe-area-inset-top) - 14px); }
+}
+.grab { width:38px; height:5px; border-radius:3px; background:var(--faint); opacity:.5; margin:8px auto 0; }
+.sheet-head { gap:10px; padding:8px 12px 8px 20px; touch-action:none; }
+.sheet-head h2 { font-size:21px; font-weight:750; letter-spacing:-.02em; }
+.sheet-head .iconbtn { background:var(--raised); color:var(--ink); }
+.sheet-head .back { margin-left:-8px; }
+.sheet .iconbtn:focus:not(:focus-visible) { outline:none; }
+.spage { animation:fadeIn .2s ease; }
+.spage.from-right { animation:pageIn .26s cubic-bezier(.2,.8,.2,1); }
+.spage.from-left { animation:pageBack .26s cubic-bezier(.2,.8,.2,1); }
+@keyframes fadeIn { from { opacity:0; } }
+@keyframes pageIn { from { opacity:0; transform:translateX(30px); } }
+@keyframes pageBack { from { opacity:0; transform:translateX(-30px); } }
+
+/* Settings: your laptop, two tiles, a plain list */
+.hero-status { display:grid; gap:4px; padding:20px; border-radius:var(--r-xl); background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); }
+.hs-head { display:flex; align-items:center; gap:10px; }
+.hs-head .dot { width:10px; height:10px; }
+.hs-head b { font-size:18px; letter-spacing:-.01em; }
+.hero-status > .sub { color:var(--muted); font-size:13.5px; }
+.hs-stats { display:grid; gap:6px; margin-top:16px; }
+.hs-stats[hidden] { display:none; }
+.amount { margin:2px 0 0; font-size:52px; line-height:1.05; font-weight:750; letter-spacing:-.035em; font-variant-numeric:tabular-nums; }
+.hs-sub { color:var(--muted); font-size:13.5px; }
+.meter.big { height:8px; border-radius:4px; margin-top:6px; }
+.meter.big i { border-radius:4px; }
+.hs-mini { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+.hs-mini .stat { border-radius:var(--r-md); background:var(--raised); padding:12px 14px; }
+.hs-mini .meter { background:var(--surface); }
+.tiles { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.tile { display:grid; gap:4px; align-content:start; min-height:146px; padding:18px; border:0; border-radius:var(--r-xl); background:var(--surface);
+  box-shadow:inset 0 0 0 1px var(--line); color:var(--ink); text-align:left; text-decoration:none; font:inherit; cursor:pointer; transition:transform .12s; }
+.tile:active, .lrow:active, .drop-card:active { transform:scale(.97); }
+.tile b { margin-top:14px; font-size:16px; }
+.tile small { color:var(--muted); font-size:13px; }
+.round { width:46px; height:46px; flex:none; border-radius:50%; display:grid; place-items:center; background:var(--raised); color:var(--ink); }
+.round .ic { width:22px; height:22px; }
+.round.accent { background:var(--accent-soft); color:var(--accent); }
+.round.red { background:color-mix(in srgb, var(--bad) 16%, transparent); color:var(--bad); }
+.list-label { margin:10px 6px -4px; }
+.list { display:grid; }
+.lrow { width:100%; display:flex; align-items:center; gap:16px; padding:13px 4px; border:0; background:none; color:var(--ink);
+  text-align:left; font:inherit; cursor:pointer; transition:transform .12s; }
+.lrow > .ic:first-child { width:24px; height:24px; }
+.row-text { flex:1; min-width:0; display:grid; gap:1px; }
+.row-text b { font-size:15.5px; font-weight:600; }
+.row-text small { color:var(--muted); font-size:13px; line-height:1.4; }
+.chev { width:18px; height:18px; color:var(--faint); }
+.pair-card { display:grid; justify-items:center; gap:14px; text-align:center; padding:26px 20px; border-radius:var(--r-xl);
+  background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); }
+.pair-card .qr { width:min(240px, 100%); padding:16px; border-radius:var(--r-lg); }
+.pair-card .qr-note { margin:0; color:var(--muted); font-size:13.5px; max-width:34ch; }
+.pair-card .btn { min-width:160px; }
+
+/* Share: a gentle pointer to Drop */
+.drop-card { display:flex; align-items:center; gap:14px; text-decoration:none; color:var(--ink); transition:transform .12s; }
+.drop-card .round { width:44px; height:44px; }
+
+/* Laptop sidebar: rounder */
+@media (min-width: 900px) and (min-height: 600px) {
+  .rail { border-radius:var(--r-xl); }
+  .modes { border-radius:var(--r-lg); }
+  .modes button, .modes .thumb { border-radius:14px; }
+}
+
+/* Phone held sideways: the narrow rail needs the round buttons a little smaller */
+@media (orientation: landscape) and (max-height: 560px) {
+  #settingsBtn, #powerBtn { width:38px; height:38px; }
+}

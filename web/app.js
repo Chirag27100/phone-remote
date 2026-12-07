@@ -454,11 +454,24 @@ function renderStatus(st) {
   bar('stRamBar', st.ramPct, st.ramPct >= 90 ? 'bad' : st.ramPct >= 75 ? 'warn' : '');
 }
 const openSheet = () => {
-  render(); askStatus();
+  render(); askStatus(); setPage('pgMain');
   clearInterval(statTimer); statTimer = setInterval(askStatus, 3000);
   if (sheet.showModal) sheet.showModal(); else sheet.setAttribute('open', '');
 };
-$('sheet').addEventListener('close', () => { clearInterval(statTimer); statTimer = null; });
+$('sheet').addEventListener('close', () => { clearInterval(statTimer); statTimer = null; setPage('pgMain'); });
+// Settings is a list; each row opens its own page (with a back arrow)
+function setPage(id, back = false) {
+  $$('#sheet .spage').forEach(p => { p.hidden = p.id !== id; });
+  const p = $(id);
+  p.classList.remove('from-right', 'from-left'); void p.offsetWidth;
+  if (id !== 'pgMain') p.classList.add('from-right'); else if (back) p.classList.add('from-left');
+  $('sheetTitle').textContent = p.dataset.title || (laptopName || 'Your laptop');
+  $('sheetBack').hidden = id === 'pgMain';
+  sheet.scrollTop = 0;
+}
+$$('#sheet [data-page]').forEach(b => b.addEventListener('click', () => setPage(b.dataset.page)));
+$('sheetBack').addEventListener('click', () => setPage('pgMain', true));
+$('tilePower').addEventListener('click', () => { sheet.close(); $('powerBtn').click(); });
 $('settingsBtn').addEventListener('click', openSheet);
 $('conn').addEventListener('click', openSheet);
 $('sheetClose').addEventListener('click', () => sheet.close());
@@ -613,6 +626,27 @@ $('forget').addEventListener('click', () => {
   }
 });
 
+// Sheets slide up from the bottom: a grab handle, and dragging the top down closes them
+$$('dialog.sheet').forEach(d => {
+  const g = document.createElement('div'); g.className = 'grab'; d.prepend(g);
+  let y0 = null, dy = 0;
+  for (const h of [g, d.querySelector('.sheet-head')]) {
+    if (!h) continue;
+    h.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; dy = 0; }, { passive: true });
+    h.addEventListener('touchmove', e => {
+      if (y0 === null) return;
+      dy = Math.max(0, e.touches[0].clientY - y0);
+      d.style.transition = 'none'; d.style.transform = `translateY(${dy}px)`;
+    }, { passive: true });
+    h.addEventListener('touchend', () => {
+      if (y0 === null) return;
+      y0 = null; d.style.transition = 'transform .22s ease';
+      if (dy > 110) { d.style.transform = 'translateY(100%)'; setTimeout(() => { if (d.open) d.close(); d.style.transform = d.style.transition = ''; }, 200); }
+      else d.style.transform = '';
+    });
+  }
+});
+
 // ================= modes =================
 const MODES = ['pad', 'media', 'apps', 'share', 'game'];
 // Keys used to be its own tab; it now opens inside the Touchpad
@@ -634,6 +668,8 @@ function setMode(next, dir = 0) {
     if (on && dir) { s.style.setProperty('--from', `${dir * 24}px`); void s.offsetWidth; s.classList.add('enter'); }
   });
   $$('.modes button').forEach(b => b.setAttribute('aria-selected', b.dataset.mode === mode));
+  const btn = document.querySelector(`.modes button[data-mode="${mode}"]`);
+  if (btn) $('modeTitle').textContent = btn.textContent.trim(); // the big title on phones
   positionThumb(i);
   if (mode === 'apps') setTimeout(() => { renderApps(); requestApps(true); }); // after the script has fully loaded
   if (mode === 'game') setTimeout(() => { renderGp(); gpQuery(); });
@@ -675,7 +711,8 @@ function applyTheme(t) {
   if (t === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
   const dark = t === 'dark' || (t === 'auto' && darkMQ.matches);
-  themeMetas.forEach((m, i) => { m.content = t === 'auto' ? metaDefaults[i] : (dark ? '#16181C' : '#F2F3F5'); });
+  themeMetas.forEach((m, i) => { m.content = t === 'auto' ? metaDefaults[i] : (dark ? '#0A0A0C' : '#F4F4F6'); });
+  $('themeSub').textContent = { auto: 'System default', light: 'Light', dark: 'Dark' }[t];
   $$('#themeSeg button').forEach(b => b.setAttribute('aria-checked', b.dataset.theme === t));
   $('themeBtn').innerHTML = `<svg class="ic"><use href="#i-${dark ? 'sun' : 'moon'}"/></svg>`;
   $('themeBtn').setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
