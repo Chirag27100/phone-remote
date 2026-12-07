@@ -199,6 +199,11 @@ def get_volume() -> dict:
     return {"vol": round(v.GetMasterVolumeLevelScalar() * 100), "muted": bool(v.GetMute())}
 
 
+def set_mute(muted: bool) -> dict:
+    _endpoint().SetMute(1 if muted else 0, None)
+    return get_volume()
+
+
 def set_volume(level: float) -> dict:
     v = _endpoint()
     v.SetMasterVolumeLevelScalar(max(0.0, min(1.0, level / 100)), None)

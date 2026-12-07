@@ -68,8 +68,11 @@ import session  # is the laptop locked? (agent/session.py)
 import fan  # ASUS fan mode through the admin helper tasks (agent/fan.py)
 import notify  # Windows notifications: things that arrived from the phone (agent/notify.py)
 import brightness  # laptop screen and monitor brightness (agent/brightness.py)
+import findme  # Find my laptop: a loud alarm (agent/findme.py)
+import laptopfiles  # Downloads, Desktop, Documents... for the phone (agent/laptopfiles.py)
 
-SHARE_COMMANDS = ("notify", "open", "clip", "getclip", "getclipimg", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status", "bright")
+SHARE_COMMANDS = ("notify", "open", "clip", "getclip", "getclipimg", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status", "bright",
+                  "find", "ls")
 
 APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
 
@@ -286,6 +289,8 @@ class Agent:
         self.bright_pool = ThreadPoolExecutor(1, thread_name_prefix="bright")  # monitors answer slowly (DDC/CI)
         self.bright_want = {}  # screen id -> the newest value asked for (a dragged slider sends many)
         self.bright_busy = False
+        self.find_saved = None  # volume and mute before Find my laptop turned them up
+        self.find_timer = None
         self.exe_paths = {}  # exe name -> full path, for icons
         self.tab_cache = {}  # browser window -> (title, when read, tabs)
         self.lanes = {}  # fast-lane id -> pointer.Lane
@@ -723,6 +728,27 @@ class Agent:
                 self.kick("np")  # show the new position right away
             elif t == "status":
                 reply({"stat": await run(power.laptop_status)})
+            elif t == "find":  # Find my laptop: volume up, unmuted, a loud alarm for up to a minute
+                if msg.get("on"):
+                    if self.find_saved is None:
+                        self.find_saved = await run(media.get_volume)
+                    await run(media.set_volume, 100)
+                    findme.play(DATA_DIR)
+                    if self.find_timer:
+                        self.find_timer.cancel()
+                    self.find_timer = self.loop.call_later(60, lambda: asyncio.ensure_future(self.find_stop()))
+                    log.info("Find my laptop: playing the alarm")
+                    self.toast("Your phone is looking for this laptop", "Tap Stop on your phone. It stops by itself after a minute.", tag="find")
+                    reply({"find": True})
+                else:
+                    await self.find_stop()
+                    reply({"find": False})
+            elif t == "ls":  # laptop files: one folder inside Downloads, Desktop, Documents, Pictures or Videos
+                try:
+                    out = await run(laptopfiles.listing, str(msg.get("root", "downloads")), str(msg.get("path", "")))
+                except (ValueError, OSError) as e:
+                    out = {"root": msg.get("root"), "path": msg.get("path", ""), "err": str(e)[:200] or "Couldn't open that folder."}
+                reply({"files": out})
             elif t == "bright":  # screen brightness: list the screens, or set one
                 if "id" not in msg:
                     reply({"bright": {"list": await self.loop.run_in_executor(self.bright_pool, brightness.displays)}})
@@ -767,9 +793,49 @@ class Agent:
         body = (names[0] if len(names) == 1 else ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else ""))
         self.toast(f"{what} from your phone", f"{body}\nSaved in Downloads › Phone Remote.", folder=str(share.DOWNLOADS), tag="files")
 
+    async def find_stop(self):
+        if self.find_timer:
+            self.find_timer.cancel()
+            self.find_timer = None
+        findme.stop()
+        saved, self.find_saved = self.find_saved, None
+        if saved:  # put the volume and mute back as they were
+            await self.loop.run_in_executor(self.apps_pool, media.set_volume, saved.get("vol", 50))
+            if saved.get("muted"):
+                await self.loop.run_in_executor(self.apps_pool, media.set_mute, True)
+            log.info("Find my laptop: stopped")
+
     def bulk_lane(self, channel):
         rx = share.Receiver(log)
         framer = screen.Framer()  # remembers the last preview frame, to skip unchanged ones
+        stop_get = set()  # downloads the phone cancelled
+
+        async def send_file(fid, root, rel):
+            """A laptop file to the phone: a header, the bytes in 60 KB pieces, then an end mark."""
+            try:
+                p = laptopfiles.resolve(root, rel)
+                if not p.is_file():
+                    raise ValueError("That file isn't there any more.")
+                size = p.stat().st_size
+                send({"t": "gs", "id": fid, "name": p.name, "size": size})
+                with open(p, "rb") as f:
+                    while True:
+                        if fid in stop_get:
+                            stop_get.discard(fid)
+                            return
+                        chunk = f.read(60 * 1024)  # under 64 KB: every browser takes a message this size
+                        if not chunk:
+                            break
+                        while channel.readyState == "open" and channel.bufferedAmount > 4 * 1024 * 1024:
+                            await asyncio.sleep(0.005)  # let the phone catch up
+                        if channel.readyState != "open":
+                            return
+                        channel.send(chunk)
+                send({"t": "ge", "id": fid})
+                log.info("Sent %s to the phone (%d KB)", p.name, size // 1024)
+            except Exception as e:
+                log.warning("Sending a file to the phone failed: %s", e)
+                send({"t": "gerr", "id": fid, "err": str(e)[:200] if isinstance(e, (ValueError, OSError)) else "Couldn't read that file."})
 
         def send(obj):
             if channel.readyState == "open":
@@ -830,6 +896,10 @@ class Agent:
                     if m.get("fresh"):
                         framer.last_sig = None  # the phone shows nothing yet: always send one
                     asyncio.ensure_future(shot(int(m.get("w", 720)), float(m.get("z", 1))))
+                elif t == "get":  # the phone wants a laptop file
+                    asyncio.ensure_future(send_file(str(m.get("id", ""))[:40], str(m.get("root", "")), str(m.get("path", ""))))
+                elif t == "gx":
+                    stop_get.add(str(m.get("id", ""))[:40])
                 elif t == "point":  # tapped on the screen preview: put the cursor there
                     mover.flush()
                     fx, fy, click = float(m.get("x", 0)), float(m.get("y", 0)), bool(m.get("click"))

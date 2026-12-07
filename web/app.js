@@ -325,6 +325,8 @@ function fromLaptop(m) {
   if (m.mixer) renderMixer(m.mixer);
   if (m.stat) renderStatus(m.stat);
   if (m.bright) onBright(m.bright);
+  if (m.find !== undefined) setFind(!!m.find, true);
+  if (m.files) renderFiles(m.files);
   if (m.sub) subAck[m.sub] = m.on ? Date.now() : 0; // the laptop will push this tab's changes
   if (m.pong && pings[m.pong]) {
     rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
@@ -1274,9 +1276,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && pr
 
 onBulk = data => {
   if (data === null) { // bulk lane opened or closed
-    if (!bulkOpen()) { if (xferWait) xferWait.rej(new Error('lost')); if (previewOn) setPreview(false, true); }
+    if (!bulkOpen()) { if (xferWait) xferWait.rej(new Error('lost')); if (previewOn) setPreview(false, true); if (dl && dl.on) dlFail('The connection dropped. Try again.'); }
     return;
   }
+  if (data instanceof ArrayBuffer && dl && dl.on) { onDlChunk(data); return; } // a piece of a laptop file
   if (data instanceof ArrayBuffer) { // a screen frame
     shotPending = false; clearTimeout(shotGuard);
     if (!previewOn) return;
@@ -1288,6 +1291,7 @@ onBulk = data => {
     return;
   }
   let m; try { m = JSON.parse(data); } catch (e) { return; }
+  if (m.t === 'gs' || m.t === 'ge' || m.t === 'gerr') { onDlMsg(m); return; }
   if (m.t === 'fd' && xferWait && m.id === xferWait.id) xferWait.res(m);
   else if (m.t === 'ferr' && xferWait && m.id === xferWait.id) xferWait.rej(new Error(m.err));
   else if (m.t === 'shotError') { shotPending = false; clearTimeout(shotTimer); shotTimer = setTimeout(requestShot, 1000); }
@@ -1478,6 +1482,330 @@ gp.addEventListener('pointermove', e => { if (viaPointer(e)) inputMove('p' + e.p
 gp.addEventListener('pointerup', e => { if (viaPointer(e)) inputEnd('p' + e.pointerId); });
 gp.addEventListener('pointercancel', e => { if (viaPointer(e)) inputEnd('p' + e.pointerId); });
 
+// ================= Find my laptop =================
+let findOn = false, findTimer = null;
+function setFind(on, fromLaptop = false) {
+  findOn = on;
+  $('findPill').textContent = on ? 'Stop' : 'Play';
+  $('findSub').textContent = on ? 'Playing on the laptop. Tap to stop (it stops by itself after a minute).' : "Plays a loud sound, even when it's muted";
+  $('findBtn').classList.toggle('on', on);
+  clearTimeout(findTimer);
+  if (on) findTimer = setTimeout(() => setFind(false), 61000);
+}
+$('findBtn').addEventListener('click', () => {
+  if (!(isDirect() || (relayUp && agentOnline))) { $('findSub').textContent = 'Not connected to the laptop right now. It has to be on and online.'; return; }
+  send({ t: 'find', on: !findOn });
+  setFind(!findOn);
+});
+
+// ================= laptop files: browse, and send one to this phone =================
+const FILE_ROOTS = [['downloads', 'Downloads'], ['desktop', 'Desktop'], ['documents', 'Documents'], ['pictures', 'Pictures'], ['videos', 'Videos']];
+let fRoot = store.get('filesRoot') || 'downloads', fPath = '', fTimer = null, dl = null;
+const filesSheet = $('filesSheet');
+function filesNote(text) { const l = $('filesList'); l.textContent = ''; const p = document.createElement('p'); p.className = 'empty'; p.textContent = text; l.append(p); }
+function openFiles() {
+  const box = $('filesRoots'); box.textContent = '';
+  for (const [id, name] of FILE_ROOTS) {
+    const b = document.createElement('button'); b.className = 'chip'; b.type = 'button'; b.textContent = name; b.dataset.root = id;
+    b.addEventListener('click', () => { fRoot = id; fPath = ''; store.set('filesRoot', id); listFiles(); });
+    box.append(b);
+  }
+  listFiles();
+  if (filesSheet.showModal) filesSheet.showModal(); else filesSheet.setAttribute('open', '');
+}
+function listFiles() {
+  $$('#filesRoots .chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.root === fRoot));
+  $('filesUp').hidden = !fPath;
+  if (!(isDirect() || (relayUp && agentOnline))) { filesNote('Connect to the laptop first.'); return; }
+  filesNote('Opening…');
+  send({ t: 'ls', root: fRoot, path: fPath });
+  clearTimeout(fTimer);
+  fTimer = setTimeout(() => { if ($('filesList').querySelector('.empty')) filesNote("The laptop didn't answer. If this keeps happening, run install.bat on it again (older laptop app)."); }, 8000);
+}
+const fileDate = ms => { const d = new Date(ms), now = new Date();
+  return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' }); };
+function renderFiles(o) {
+  if (o.root !== fRoot || (o.path || '') !== fPath) { if (!o.err) { fRoot = o.root; fPath = o.path || ''; } }
+  clearTimeout(fTimer);
+  const name = (FILE_ROOTS.find(r => r[0] === fRoot) || [, 'Laptop files'])[1];
+  $('filesTitle').textContent = fPath ? fPath.split('/').pop() : name;
+  $('filesPath').textContent = name + (fPath ? ' \u203a ' + fPath.split('/').join(' \u203a ') : '');
+  $('filesUp').hidden = !fPath;
+  if (o.err) { filesNote(o.err); return; }
+  const list = $('filesList'); list.textContent = '';
+  if (!o.items.length) { filesNote('This folder is empty.'); return; }
+  for (const it of o.items) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'lrow' + (it.d ? ' dir' : '');
+    b.innerHTML = `<svg class="ic"><use href="#i-${it.d ? 'folder' : 'file'}"/></svg>`;
+    const t = document.createElement('span'); t.className = 'row-text';
+    const n = document.createElement('b'); n.textContent = it.n;
+    const s = document.createElement('small'); s.textContent = it.d ? fileDate(it.m) : `${fmtSize(it.s)} · ${fileDate(it.m)}`;
+    t.append(n, s); b.append(t);
+    const rel = fPath ? fPath + '/' + it.n : it.n;
+    b.addEventListener('click', () => { if (it.d) { fPath = rel; listFiles(); } else getFile(rel, it); });
+    list.append(b);
+  }
+  if (o.more) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = `And ${o.more} more not shown here.`; list.append(p); }
+}
+$('filesOpen').addEventListener('click', openFiles);
+$('filesClose').addEventListener('click', () => filesSheet.close());
+$('filesUp').addEventListener('click', () => { fPath = fPath.split('/').slice(0, -1).join('/'); listFiles(); });
+filesSheet.addEventListener('click', e => { if (e.target === filesSheet) filesSheet.close(); });
+
+// One file at a time, over the bulk lane (the direct link): pieces collect here, then it's saved
+const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', pdf: 'application/pdf',
+  mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', txt: 'text/plain', zip: 'application/zip',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+const mimeOf = name => MIME[(/\.([a-z0-9]+)$/i.exec(name) || [])[1]?.toLowerCase()] || 'application/octet-stream';
+function getFile(rel, it) {
+  if (!bulkOpen()) { showDl(it.n, 'Sending files to this phone needs the direct link: be on the same Wi-Fi as the laptop.', 0); return; }
+  if (dl && dl.on) { try { bc.send(JSON.stringify({ t: 'gx', id: dl.id })); } catch (e) {} }
+  if (dl && dl.url) URL.revokeObjectURL(dl.url);
+  dl = { id: Math.random().toString(36).slice(2, 10), name: it.n, size: it.s, got: 0, parts: [], on: false, t0: Date.now() };
+  showDl(it.n, 'Asking the laptop…', 0);
+  bc.send(JSON.stringify({ t: 'get', id: dl.id, root: fRoot, path: rel }));
+}
+function showDl(name, note, pct, actions) {
+  $('filesDl').hidden = false;
+  $('dlName').textContent = name;
+  $('dlNote').textContent = note;
+  $('dlBar').style.width = pct + '%';
+  $('dlCancel').hidden = !(dl && !dl.done);
+  const a = $('dlActions'); a.textContent = '';
+  for (const el of actions || []) a.append(el);
+}
+function onDlMsg(m) {
+  if (!dl || m.id !== dl.id) return;
+  if (m.t === 'gs') { dl.on = true; dl.size = m.size; dl.name = m.name; showDl(dl.name, `0 of ${fmtSize(dl.size)}`, 0); }
+  else if (m.t === 'gerr') dlFail(m.err || "Couldn't get that file.");
+  else if (m.t === 'ge') dlDone();
+}
+function onDlChunk(buf) {
+  dl.parts.push(buf); dl.got += buf.byteLength;
+  const now = Date.now();
+  if (!dl.tick || now - dl.tick > 250) {
+    dl.tick = now;
+    const secs = (now - dl.t0) / 1000, speed = secs > 0.5 ? dl.got / secs : 0;
+    showDl(dl.name, `${fmtSize(dl.got)} of ${fmtSize(dl.size)}${speed ? ` · ${fmtSize(speed)}/s` : ''}`, dl.size ? dl.got / dl.size * 100 : 0);
+  }
+}
+function dlFail(text) { if (!dl) return; dl.on = false; dl.done = true; dl.parts = []; showDl(dl.name, text, 0); }
+function dlDone() {
+  const type = mimeOf(dl.name);
+  const blob = new Blob(dl.parts, { type });
+  dl.parts = []; dl.on = false; dl.done = true;
+  const file = new File([blob], dl.name, { type });
+  dl.url = URL.createObjectURL(blob);
+  const isIOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const acts = [];
+  const save = document.createElement('a'); save.className = 'btn'; save.href = dl.url; save.download = dl.name; save.textContent = isIOS ? 'Open' : 'Save';
+  if (isIOS) { save.removeAttribute('download'); save.target = '_blank'; save.rel = 'noopener'; }
+  acts.push(save);
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    const sh = document.createElement('button'); sh.type = 'button'; sh.className = 'btn quiet'; sh.textContent = isIOS ? 'Save to Photos / Files' : 'Share…';
+    sh.addEventListener('click', () => navigator.share({ files: [file] }).catch(() => {}));
+    isIOS ? acts.unshift(sh) : acts.push(sh);
+  }
+  showDl(dl.name, `${fmtSize(blob.size)} · on this phone now`, 100, acts);
+  localNotify('File from the laptop', `${dl.name} is on this phone.`, 'fromLaptop');
+  if (!isIOS && !/Android/.test(navigator.userAgent)) save.click(); // laptops: straight to Downloads
+}
+$('dlCancel').addEventListener('click', () => {
+  if (dl && dl.on) { try { bc.send(JSON.stringify({ t: 'gx', id: dl.id })); } catch (e) {} }
+  if (dl) { dl.on = false; dl.done = true; dl.parts = []; }
+  $('filesDl').hidden = true;
+});
+
+// ================= scan a document with the camera =================
+// The page's corners are found automatically (the biggest bright shape in the photo), you can
+// drag them, and the page is straightened (a perspective warp) and cleaned up before it's sent.
+let sv = null;
+$('scanInput').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (f) openScan(f).catch(() => shareNote("Couldn't open that photo.", 'bad'));
+});
+async function openScan(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { bmp = await createImageBitmap(file); }
+  const s = Math.min(1, 2600 / Math.max(bmp.width, bmp.height));
+  const w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
+  const work = document.createElement('canvas'); work.width = w; work.height = h;
+  work.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  sv = { work, w, h, pts: findCorners(work), view: null };
+  $('svPreview').hidden = true; $('svStage').hidden = false; $('svLook').textContent = 'Preview';
+  const d = $('scanView'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  requestAnimationFrame(drawScan);
+}
+function findCorners(work) {
+  const S = 360 / Math.max(work.width, work.height);
+  const W = Math.max(8, Math.round(work.width * S)), H = Math.max(8, Math.round(work.height * S));
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.filter = 'blur(1.5px)'; g.drawImage(work, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, N = W * H, gray = new Uint8Array(N), hist = new Array(256).fill(0);
+  for (let i = 0; i < N; i++) { const v = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8; gray[i] = v; hist[v]++; }
+  // Otsu: the threshold that best splits dark from light
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sB = 0, wB = 0, best = 0, th = 128;
+  for (let i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += i * hist[i];
+    const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best) { best = v; th = i; } }
+  // the biggest connected bright area
+  const lab = new Int32Array(N).fill(-1), q = new Int32Array(N);
+  let bestId = -1, bestN = 0, id = 0;
+  for (let i = 0; i < N; i++) {
+    if (lab[i] !== -1 || gray[i] <= th) continue;
+    let head = 0, tail = 0, n = 0; q[tail++] = i; lab[i] = id;
+    while (head < tail) { const p = q[head++]; n++; const x = p % W, y = (p - x) / W;
+      if (x > 0 && lab[p - 1] === -1 && gray[p - 1] > th) { lab[p - 1] = id; q[tail++] = p - 1; }
+      if (x < W - 1 && lab[p + 1] === -1 && gray[p + 1] > th) { lab[p + 1] = id; q[tail++] = p + 1; }
+      if (y > 0 && lab[p - W] === -1 && gray[p - W] > th) { lab[p - W] = id; q[tail++] = p - W; }
+      if (y < H - 1 && lab[p + W] === -1 && gray[p + W] > th) { lab[p + W] = id; q[tail++] = p + W; } }
+    if (n > bestN) { bestN = n; bestId = id; } id++;
+  }
+  const inset = () => { const mx = work.width * 0.08, my = work.height * 0.08; return [{ x: mx, y: my }, { x: work.width - mx, y: my }, { x: work.width - mx, y: work.height - my }, { x: mx, y: work.height - my }]; };
+  if (bestId < 0 || bestN < N * 0.12 || bestN > N * 0.97) return inset();
+  let tl = [1e9], tr = [-1e9], br = [-1e9], bl = [1e9];
+  for (let i = 0; i < N; i++) { if (lab[i] !== bestId) continue; const x = i % W, y = (i - x) / W;
+    if (x + y < tl[0]) tl = [x + y, x, y]; if (x - y > tr[0]) tr = [x - y, x, y];
+    if (x + y > br[0]) br = [x + y, x, y]; if (x - y < bl[0]) bl = [x - y, x, y]; }
+  return [tl, tr, br, bl].map(p => ({ x: (p[1] + 0.5) / S, y: (p[2] + 0.5) / S }));
+}
+function drawScan() {
+  if (!sv) return;
+  const stage = $('svStage'), cv = $('svCanvas');
+  const r = stage.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  const s = Math.min(r.width / sv.w, r.height / sv.h), ox = (r.width - sv.w * s) / 2, oy = (r.height - sv.h * s) / 2;
+  sv.view = { s, ox, oy };
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height);
+  g.drawImage(sv.work, ox, oy, sv.w * s, sv.h * s);
+  const P = sv.pts.map(p => [ox + p.x * s, oy + p.y * s]);
+  g.fillStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.rect(0, 0, r.width, r.height);
+  g.moveTo(...P[0]); for (const p of [P[3], P[2], P[1]]) g.lineTo(...p); g.closePath(); g.fill('evenodd');
+  g.strokeStyle = '#A472FF'; g.lineWidth = 3; g.beginPath(); g.moveTo(...P[0]); for (const p of P.slice(1)) g.lineTo(...p); g.closePath(); g.stroke();
+  $$('.sv-h').forEach((h, i) => { h.style.left = P[i][0] + 'px'; h.style.top = P[i][1] + 'px'; });
+}
+window.addEventListener('resize', () => { if ($('scanView').open) drawScan(); });
+$$('.sv-h').forEach(h => {
+  const i = +h.dataset.i;
+  h.addEventListener('pointerdown', e => { e.preventDefault(); h.setPointerCapture(e.pointerId); h.dragging = true; });
+  h.addEventListener('pointermove', e => {
+    if (!h.dragging || !sv || !sv.view) return;
+    const r = $('svStage').getBoundingClientRect(), v = sv.view;
+    sv.pts[i] = { x: Math.max(0, Math.min(sv.w, (e.clientX - r.left - v.ox) / v.s)), y: Math.max(0, Math.min(sv.h, (e.clientY - r.top - v.oy) / v.s)) };
+    drawScan();
+  });
+  const up = () => { h.dragging = false; };
+  h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+});
+// Straighten: the homography that maps the output rectangle onto the 4 corners, sampled bilinearly
+function homography(src, W, H) {
+  const dst = [[0, 0], [W, 0], [W, H], [0, H]], A = [], b = [];
+  for (let k = 0; k < 4; k++) { const [x, y] = dst[k], { x: u, y: v } = src[k];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v); }
+  for (let c = 0; c < 8; c++) { // Gaussian elimination
+    let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
+    for (let r = 0; r < 8; r++) { if (r === c) continue; const f = A[r][c] / A[c][c]; for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; } }
+  return b.map((v, i) => v / A[i][i]);
+}
+function straighten(bw) {
+  const [tl, tr, br, bl] = sv.pts, d = (a, c) => Math.hypot(a.x - c.x, a.y - c.y);
+  let W = Math.max(d(tl, tr), d(bl, br)), H = Math.max(d(tl, bl), d(tr, br));
+  const k = Math.min(1, 2400 / Math.max(W, H)); W = Math.max(16, Math.round(W * k)); H = Math.max(16, Math.round(H * k));
+  const h = homography(sv.pts, W, H);
+  const src = sv.work.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sv.w, sv.h).data, sw = sv.w, sh = sv.h;
+  const out = new ImageData(W, H), o = out.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const z = h[6] * x + h[7] * y + 1, u = (h[0] * x + h[1] * y + h[2]) / z, v = (h[3] * x + h[4] * y + h[5]) / z;
+    const x0 = Math.max(0, Math.min(sw - 2, Math.floor(u))), y0 = Math.max(0, Math.min(sh - 2, Math.floor(v))), fx = Math.min(1, Math.max(0, u - x0)), fy = Math.min(1, Math.max(0, v - y0));
+    const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4, j = (y * W + x) * 4;
+    for (let c = 0; c < 3; c++) o[j + c] = (src[i00 + c] * (1 - fx) + src[i10 + c] * fx) * (1 - fy) + (src[i01 + c] * (1 - fx) + src[i11 + c] * fx) * fy;
+    o[j + 3] = 255;
+  }
+  // Clean up: paper to white, ink to black (levels from the page's own brightness)
+  // levels per channel too, so a cream or bluish page (lamp light, shadow) turns white, not tinted
+  const n = W * H, hists = [0, 1, 2, 3].map(() => new Array(256).fill(0));
+  for (let i = 0; i < n; i++) { const j = i * 4; hists[0][o[j]]++; hists[1][o[j + 1]]++; hists[2][o[j + 2]]++; hists[3][(o[j] * 77 + o[j + 1] * 150 + o[j + 2] * 29) >> 8]++; }
+  const pct = (h, p) => { let a = 0; for (let i = 0; i < 256; i++) { a += h[i]; if (a >= n * p) return i; } return 255; };
+  const lv = hists.map(h => { const lo = pct(h, 0.02), hi = Math.max(lo + 30, pct(h, 0.88)); return [lo, 255 / (hi - lo)]; });
+  for (let i = 0; i < n; i++) {
+    const j = i * 4;
+    if (bw) { const gv = (o[j] * 77 + o[j + 1] * 150 + o[j + 2] * 29) >> 8; let t = (gv - lv[3][0]) * lv[3][1] / 255; t = t < 0 ? 0 : t > 1 ? 1 : t; t = t * t * (3 - 2 * t); o[j] = o[j + 1] = o[j + 2] = t * 255; }
+    else for (let c = 0; c < 3; c++) o[j + c] = Math.max(0, Math.min(255, (o[j + c] - lv[c][0]) * lv[c][1]));
+  }
+  const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(out, 0, 0);
+  return c;
+}
+let svOutUrl = null;
+$('svLook').addEventListener('click', () => {
+  if (!sv) return;
+  if (!$('svPreview').hidden) { $('svPreview').hidden = true; $('svStage').hidden = false; $('svLook').textContent = 'Preview'; requestAnimationFrame(drawScan); return; }
+  straighten($('svBw').checked).toBlob(b => { if (svOutUrl) URL.revokeObjectURL(svOutUrl); svOutUrl = URL.createObjectURL(b); $('svOut').src = svOutUrl; }, 'image/jpeg', 0.9);
+  $('svPreview').hidden = false; $('svStage').hidden = true; $('svLook').textContent = 'Corners';
+});
+$('svBw').addEventListener('change', () => { if (!$('svPreview').hidden) { $('svPreview').hidden = true; $('svLook').click(); } });
+$('svSend').addEventListener('click', () => {
+  if (!sv) return;
+  if (!bulkOpen()) { shareNote('Sending to the laptop needs the direct link: be on the same Wi-Fi as the laptop.', 'bad'); }
+  const canvas = straighten($('svBw').checked);
+  canvas.toBlob(b => {
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    const name = `Scan ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}.jpg`;
+    queueFile(new File([b], name, { type: 'image/jpeg' }));
+    closeScan();
+    setMode('share', 0);
+  }, 'image/jpeg', 0.9);
+});
+function closeScan() { const d = $('scanView'); if (d.open) d.close(); sv = null; if (svOutUrl) { URL.revokeObjectURL(svOutUrl); svOutUrl = null; } }
+$('svClose').addEventListener('click', closeScan);
+$('svRetake').addEventListener('click', () => { closeScan(); $('scanInput').click(); });
+
+// ================= air mouse: the phone's motion moves the cursor =================
+// Hold a finger on the touchpad and point: turning the phone left/right moves the cursor
+// sideways (rotation around the vertical, whichever way the phone is held), tilting it
+// up/down moves it up and down. Lift the finger and the cursor stays put; tap to click.
+let airOn = false, airHold = false, airUp = [0, 0, 1], airSeen = false;
+function airMotion(e) {
+  const g = e.accelerationIncludingGravity;
+  if (g && g.x != null) { const n = Math.hypot(g.x, g.y, g.z) || 1; airUp = [g.x / n, g.y / n, g.z / n]; }
+  const r = e.rotationRate;
+  if (!r || r.alpha == null) return;
+  airSeen = true;
+  if (!airHold) return;
+  let dt = e.interval || 16; dt = dt > 1 ? dt / 1000 : dt; dt = Math.min(0.05, dt); // ms (Chrome) or s (Safari)
+  const wx = r.beta || 0, wy = r.gamma || 0, wz = r.alpha || 0; // degrees per second around x, y, z
+  let yaw = wx * airUp[0] + wy * airUp[1] + wz * airUp[2], pitch = wx;
+  const dead = v => Math.abs(v) < 1.5 ? 0 : v - Math.sign(v) * 1.5; // ignore the hand's tremor
+  yaw = dead(yaw); pitch = dead(pitch);
+  const k = 16 * parseFloat(sens.value); // pixels per degree
+  accX += -yaw * dt * k; accY += -pitch * dt * k;
+  schedule();
+}
+function padNote(text) { const l = $('lat'); l.hidden = false; l.textContent = text; setTimeout(() => renderLat(), 4000); }
+async function setAir(on) {
+  if (on) {
+    if (typeof DeviceMotionEvent === 'undefined') { padNote('This device has no motion sensor'); return; }
+    if (typeof DeviceMotionEvent.requestPermission === 'function') { // iPhone asks once
+      try { if (await DeviceMotionEvent.requestPermission() !== 'granted') { padNote('Motion access was not allowed'); return; } }
+      catch (e) { padNote('Motion access was not allowed'); return; }
+    }
+    airSeen = false;
+    window.addEventListener('devicemotion', airMotion);
+    setTimeout(() => { if (airOn && !airSeen) { setAir(false); padNote('No gyroscope found on this device'); } }, 1500);
+  } else window.removeEventListener('devicemotion', airMotion);
+  airOn = on; airHold = false;
+  $('airBtn').setAttribute('aria-pressed', on);
+  $('pad').querySelector('.hint').textContent = on ? 'Air mouse: hold a finger here and point the phone · tap to click'
+    : (previewOn ? 'Tap the picture to put the cursor there · tap twice to click there' : 'Tap to click · two fingers to scroll or right-click');
+  if (on) $('pad').classList.remove('used');
+}
+$('airBtn').addEventListener('click', e => { e.stopPropagation(); setAir(!airOn); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) airHold = false; });
+
 // ================= touchpad =================
 const pad = $('pad'), glow = $('glow');
 const pointers = new Map();
@@ -1555,12 +1883,19 @@ pad.addEventListener('pointerdown', e => {
   lastT = e.timeStamp; vel = 0;
   moveGlow(e);
   pad.classList.add('active', 'used');
+  if (airOn && pointers.size === 1) airHold = true; // air mouse: point while the finger is down
   keepAwake();
 });
 pad.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) return;
   e.preventDefault();
   moveGlow(e);
+  if (pointers.size === 1 && airOn) { // air mouse: the finger only holds; the phone's movement moves the cursor
+    moved += Math.abs(e.clientX - last.x) + Math.abs(e.clientY - last.y);
+    last = { x: e.clientX, y: e.clientY };
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    return;
+  }
   if (pointers.size === 1) {
     // Use every touch sample since the last event, not just the latest one
     const samples = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
@@ -1601,6 +1936,7 @@ function previewPoint(cx, cy) {
 function pointerEnd(e) {
   if (!pointers.delete(e.pointerId)) return;
   if (pointers.size === 0) {
+    airHold = false;
     pad.classList.remove('active');
     if (performance.now() - startT < 250 && moved < 12) {
       flush();
