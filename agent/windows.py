@@ -462,3 +462,40 @@ def icon_png(exe_path: str, size: int = 32):
         gdi32.DeleteDC(mem)
         user32.ReleaseDC(None, hdc)
         user32.DestroyIcon(large)
+
+
+def active_url(hwnd) -> str:
+    """The address of a browser window's current tab, from its address bar (Chrome, Edge,
+    Brave, Opera: "Address and search bar"; Firefox: the urlbar). Doesn't switch tabs."""
+    import uiautomation as auto
+    root = auto.ControlFromHandle(hwnd)
+    if root is None:
+        return ""
+    stack, deadline = [(root, 0)], time.monotonic() + 1.5
+    while stack and time.monotonic() < deadline:
+        ctrl, depth = stack.pop()
+        try:
+            ctype = ctrl.ControlTypeName
+        except Exception:
+            continue
+        if ctype == "EditControl":
+            try:
+                name, aid = (ctrl.Name or "").lower(), (ctrl.AutomationId or "").lower()
+            except Exception:
+                name = aid = ""
+            if "address" in name or aid == "urlbar-input" or "search or enter address" in name:
+                try:
+                    url = (ctrl.GetValuePattern().Value or "").strip()
+                except Exception:
+                    url = ""
+                if url and " " not in url and "." in url:
+                    return url if "://" in url else "https://" + url
+                return ""
+        if ctype == "DocumentControl" or depth >= 14:
+            continue
+        try:
+            children = ctrl.GetChildren()
+        except Exception:
+            continue
+        stack.extend((c, depth + 1) for c in reversed(children))
+    return ""

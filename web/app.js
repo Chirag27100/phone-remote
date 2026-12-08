@@ -327,6 +327,9 @@ function fromLaptop(m) {
   if (m.bright) onBright(m.bright);
   if (m.find !== undefined) setFind(!!m.find, true);
   if (m.files) renderFiles(m.files);
+  if (m.sapps) renderStartApps(m.sapps);
+  if (m.taburl !== undefined) onTabUrl(m);
+  if (m.launched !== undefined) onLaunched(m);
   if (m.sub) subAck[m.sub] = m.on ? Date.now() : 0; // the laptop will push this tab's changes
   if (m.pong && pings[m.pong]) {
     rtt = Date.now() - pings[m.pong]; delete pings[m.pong]; lastPong = Date.now();
@@ -1251,7 +1254,7 @@ function setPreview(on, quiet) {
   else { clearTimeout(shotTimer); if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = null; } $('padShot').removeAttribute('src'); }
 }
 function requestShot() {
-  if (!previewOn || shotPending || document.hidden || !bulkOpen()) return;
+  if (!previewOn || shotPending || snapBusy || document.hidden || !bulkOpen()) return;
   shotPending = true;
   const w = Math.round(Math.min(1280, Math.max(320, $('pad').clientWidth * (devicePixelRatio || 1))));
   bc.send(JSON.stringify({ t: 'shot', w, z: shotZoom, fresh: !shotUrl })); // fresh: nothing shown yet, so send a frame even if unchanged
@@ -1482,6 +1485,226 @@ gp.addEventListener('pointermove', e => { if (viaPointer(e)) inputMove('p' + e.p
 gp.addEventListener('pointerup', e => { if (viaPointer(e)) inputEnd('p' + e.pointerId); });
 gp.addEventListener('pointercancel', e => { if (viaPointer(e)) inputEnd('p' + e.pointerId); });
 
+// ================= shortcuts: apps and sites, one tap to open =================
+// Kept on this phone. An app opens through the Start menu; a site switches to its tab if it's open,
+// otherwise opens in the laptop's browser.
+const SC_KEY = 'shortcuts';
+let shortcuts = []; try { shortcuts = JSON.parse(store.get(SC_KEY) || '[]'); } catch (e) {}
+const saveShortcuts = () => store.set(SC_KEY, JSON.stringify(shortcuts.slice(0, 40)));
+const SC_COLORS = ['#7A3CFF', '#2F7CF6', '#139C55', '#E0464B', '#D98E04', '#E0569B', '#0E9AA7', '#5C5C66'];
+const scColor = s => SC_COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % SC_COLORS.length];
+const hostOf = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+function renderShortcuts() {
+  const box = $('shortcuts'); box.textContent = '';
+  for (const s of shortcuts) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'sc';
+    const ic = document.createElement('span'); ic.className = 'sc-ic';
+    ic.style.background = scColor(s.name); ic.textContent = s.name.trim().charAt(0).toUpperCase() || '?';
+    const n = document.createElement('span'); n.textContent = s.name;
+    b.append(ic, n);
+    b.title = s.k === 'site' ? s.url : 'Open ' + s.name;
+    let held = null, long = false;
+    b.addEventListener('pointerdown', () => { long = false; held = setTimeout(() => { long = true; removeShortcut(s); }, 600); });
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => clearTimeout(held));
+    b.addEventListener('contextmenu', e => { e.preventDefault(); });
+    b.addEventListener('click', () => { if (!long) openShortcut(s, b); });
+    box.append(b);
+  }
+  const add = document.createElement('button'); add.type = 'button'; add.className = 'sc add';
+  add.innerHTML = '<span class="sc-ic"><svg class="ic"><use href="#i-plus"/></svg></span><span>Add</span>';
+  add.addEventListener('click', openScSheet);
+  box.append(add);
+}
+function removeShortcut(s) {
+  if (!confirm(`Remove ${s.name} from your shortcuts?`)) return;
+  shortcuts = shortcuts.filter(x => x !== s); saveShortcuts(); renderShortcuts();
+}
+function addShortcut(s) {
+  shortcuts = shortcuts.filter(x => !(x.k === s.k && (s.k === 'app' ? x.id === s.id : x.url === s.url)));
+  shortcuts.push(s); saveShortcuts(); renderShortcuts();
+  appsNote(`${s.name} added. Tap it to open; hold to remove.`);
+}
+function appsNote(text) {
+  let n = $('scNote');
+  if (!n) { n = document.createElement('p'); n.id = 'scNote'; n.className = 'sh-hint sc-note'; $('shortcuts').after(n); }
+  n.textContent = text; clearTimeout(appsNote.t); appsNote.t = setTimeout(() => n.remove(), 4000);
+}
+function openShortcut(s, b) {
+  if (!(isDirect() || (relayUp && agentOnline))) { appsNote('Not connected to the laptop right now.'); return; }
+  b.classList.remove('busy'); void b.offsetWidth; b.classList.add('busy');
+  if (s.k === 'app') { send({ t: 'launch', id: s.id, name: s.name }); appsNote(`Opening ${s.name}…`); return; }
+  // A site: its tab, if one is open (same title, or the site's name in the title)
+  const word = (hostOf(s.url).split('.').slice(-2, -1)[0] || '').toLowerCase();
+  for (const w of appsData || []) for (const t of w.tabs || []) {
+    const title = (t.title || '').toLowerCase();
+    if (title === (s.title || '').toLowerCase() || (word.length > 2 && title.includes(word))) {
+      send({ t: 'tab', win: w.id, i: t.i, title: t.title }); appsNote(`Switching to ${s.name}…`); return;
+    }
+  }
+  send({ t: 'open', url: s.url }); appsNote(`Opening ${s.name}…`);
+}
+function onLaunched(m) { if (!m.ok) appsNote("That app isn't in the laptop's Start menu any more. Hold it to remove it."); else setTimeout(() => requestApps(true), 1500); }
+
+// The add sheet
+const scSheet = $('scSheet');
+let startApps = null;
+function scList(box, rows, empty) {
+  box.textContent = '';
+  if (!rows.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = empty; box.append(p); return; }
+  for (const r of rows) box.append(r);
+}
+function scRow(title, sub, onPin) {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'lrow';
+  const t = document.createElement('span'); t.className = 'row-text';
+  const bt = document.createElement('b'); bt.textContent = title;
+  const st = document.createElement('small'); st.textContent = sub;
+  t.append(bt, st);
+  const pin = document.createElement('span'); pin.className = 'sc-pin'; pin.textContent = 'Add';
+  b.append(t, pin);
+  b.addEventListener('click', onPin);
+  return b;
+}
+function openScSheet() {
+  if (!(isDirect() || (relayUp && agentOnline))) { appsNote('Connect to the laptop first.'); return; }
+  $('scSearch').value = ''; $('scUrl').value = '';
+  // the current tab of each browser window: its address is read from the address bar
+  const browsers = (appsData || []).filter(w => w.browser && (w.tabs || []).length);
+  scList($('scTabs'), browsers.map(w => {
+    const t = w.tabs.find(x => x.active) || w.tabs[0];
+    return scRow(t.title, `Current tab in ${w.name || w.exe.replace(/\.exe$/i, '')}`, () => { pendingTab = { w, t }; send({ t: 'taburl', win: w.id }); appsNote('Reading its address…'); });
+  }), 'No browser is open on the laptop. Type a website below, or open the page there first.');
+  scList($('scApps'), [], 'Loading the laptop\u2019s apps…');
+  if (startApps) renderStartApps(startApps); else send({ t: 'sapps' });
+  if (scSheet.showModal) scSheet.showModal(); else scSheet.setAttribute('open', '');
+}
+let pendingTab = null;
+function onTabUrl(m) {
+  if (!pendingTab || String(m.win) !== String(pendingTab.w.id)) return;
+  const { t } = pendingTab; pendingTab = null;
+  if (!m.taburl) { appsNote("Couldn't read that tab's address. Type it under A website."); return; }
+  const host = hostOf(m.taburl);
+  const name = (t.title.split(/ [-|–·] /)[0] || host).trim().slice(0, 24) || host;
+  addShortcut({ k: 'site', name, title: t.title, url: m.taburl });
+  scSheet.close();
+}
+function renderStartApps(list) {
+  startApps = list;
+  if (!scSheet.open) return;
+  const q = $('scSearch').value.trim().toLowerCase();
+  const rows = list.filter(a => !q || a.name.toLowerCase().includes(q)).slice(0, 120)
+    .map(a => scRow(a.name, 'App', () => { addShortcut({ k: 'app', id: a.id, name: a.name.slice(0, 24) }); scSheet.close(); }));
+  scList($('scApps'), rows, q ? 'No app with that name.' : 'No apps found.');
+}
+$('scSearch').addEventListener('input', () => { if (startApps) renderStartApps(startApps); });
+$('scSiteForm').addEventListener('submit', e => {
+  e.preventDefault();
+  let url = $('scUrl').value.trim();
+  if (!url) return;
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  const host = hostOf(url);
+  if (!host || !host.includes('.')) { appsNote("That doesn't look like a website address."); return; }
+  const label = host.split('.').slice(-2, -1)[0] || host;
+  addShortcut({ k: 'site', name: label.charAt(0).toUpperCase() + label.slice(1), title: '', url });
+  scSheet.close();
+});
+$('scClose').addEventListener('click', () => scSheet.close());
+scSheet.addEventListener('click', e => { if (e.target === scSheet) scSheet.close(); });
+renderShortcuts();
+
+// ================= screenshot to phone =================
+// A full-resolution picture of the laptop screen, over the bulk lane (like a laptop file).
+// Save it, share it, or crop a part first. The screen preview pauses while it comes.
+var snapBusy = false; // var: the preview code above can ask before this line has run
+let snapBlob = null, snapUrl = null, snapCrop = null, cropping = false;
+const snapView = $('snapView');
+const snapMeta = text => { $('snapMeta').textContent = text; };
+async function takeSnap(all = false) {
+  if (!bulkOpen()) {
+    if (mode === 'pad') { const l = $('lat'); l.hidden = false; l.textContent = 'Screenshots need the direct link (same Wi-Fi)'; setTimeout(renderLat, 4000); }
+    else shareNote('Screenshots need the direct link: be on the same Wi-Fi as the laptop.', 'bad');
+    return;
+  }
+  snapBusy = true;
+  for (let i = 0; i < 30 && shotPending; i++) await new Promise(r => setTimeout(r, 50)); // let a preview frame in flight land first
+  if (dl && dl.on) { try { bc.send(JSON.stringify({ t: 'gx', id: dl.id })); } catch (e) {} }
+  dl = { id: Math.random().toString(36).slice(2, 10), kind: 'snap', name: 'Screenshot', size: 0, got: 0, parts: [], on: false, t0: Date.now() };
+  setCropping(false); snapCrop = null; $('snapImg').removeAttribute('src'); $('snapName').textContent = 'Screenshot';
+  snapMeta(all ? 'Taking a screenshot of all screens…' : 'Taking the screenshot…');
+  $('snapShareBtn').hidden = true; $('snapSave').disabled = $('snapCrop').disabled = true;
+  if (snapView.showModal) snapView.showModal(); else snapView.setAttribute('open', '');
+  bc.send(JSON.stringify({ t: 'snap', id: dl.id, all }));
+}
+function showSnap(blob, name) {
+  snapBlob = blob;
+  if (snapUrl) URL.revokeObjectURL(snapUrl);
+  snapUrl = URL.createObjectURL(blob);
+  const img = $('snapImg');
+  img.onload = () => snapMeta(`${img.naturalWidth} × ${img.naturalHeight} · ${fmtSize(blob.size)}`);
+  img.src = snapUrl;
+  $('snapName').textContent = name.replace(/\.(png|jpg)$/i, '');
+  $('snapSave').disabled = $('snapCrop').disabled = false;
+  const f = new File([blob], name, { type: blob.type });
+  $('snapShareBtn').hidden = !(navigator.canShare && navigator.canShare({ files: [f] }));
+  snapView.dataset.name = name;
+}
+// Crop: drag over the picture to pick a region; Save then saves only that part
+function setCropping(on) {
+  cropping = on;
+  $('snapStage').classList.toggle('cropping', on);
+  $('snapCrop').textContent = on ? (snapCrop ? 'Whole screen' : 'Cancel') : 'Crop';
+  if (!on) { snapCrop = null; $('snapSel').hidden = true; }
+  if (on) snapMeta('Drag over the part you want to keep');
+}
+$('snapCrop').addEventListener('click', () => setCropping(!cropping));
+(() => {
+  const stage = $('snapStage'), sel = $('snapSel');
+  let start = null;
+  const imgBox = () => { const img = $('snapImg'), r = img.getBoundingClientRect(), s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+    const w = img.naturalWidth * s, h = img.naturalHeight * s; return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, w, h, s }; };
+  const clampPt = (e, b) => ({ x: Math.max(b.left, Math.min(b.left + b.w, e.clientX)), y: Math.max(b.top, Math.min(b.top + b.h, e.clientY)) });
+  stage.addEventListener('pointerdown', e => { if (!cropping || !$('snapImg').naturalWidth) return; e.preventDefault(); stage.setPointerCapture(e.pointerId); start = clampPt(e, imgBox()); });
+  stage.addEventListener('pointermove', e => {
+    if (!start) return;
+    const b = imgBox(), p = clampPt(e, b), sr = stage.getBoundingClientRect();
+    const x = Math.min(start.x, p.x), y = Math.min(start.y, p.y), w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y);
+    Object.assign(sel.style, { left: (x - sr.left) + 'px', top: (y - sr.top) + 'px', width: w + 'px', height: h + 'px' }); sel.hidden = w < 4 || h < 4;
+    snapCrop = w >= 8 && h >= 8 ? { x: (x - b.left) / b.s, y: (y - b.top) / b.s, w: w / b.s, h: h / b.s } : null;
+    if (snapCrop) snapMeta(`Selected ${Math.round(snapCrop.w)} × ${Math.round(snapCrop.h)}. Save keeps just this part.`);
+  });
+  const end = () => { start = null; if (cropping) $('snapCrop').textContent = snapCrop ? 'Whole screen' : 'Cancel'; };
+  stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
+})();
+async function snapFile() {
+  const name = snapView.dataset.name || 'Screenshot.png';
+  if (!snapCrop) return new File([snapBlob], name, { type: snapBlob.type });
+  const img = $('snapImg'), c = document.createElement('canvas');
+  c.width = Math.round(snapCrop.w); c.height = Math.round(snapCrop.h);
+  c.getContext('2d').drawImage(img, snapCrop.x, snapCrop.y, snapCrop.w, snapCrop.h, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  return new File([blob], name.replace(/\.(png|jpg)$/i, ' (part).png'), { type: 'image/png' });
+}
+const isIOSDevice = () => /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+$('snapSave').addEventListener('click', async () => {
+  if (!snapBlob) return;
+  const f = await snapFile();
+  if (isIOSDevice() && navigator.canShare && navigator.canShare({ files: [f] })) { // iPhone: the share sheet's Save Image puts it in Photos
+    try { await navigator.share({ files: [f] }); } catch (e) {}
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  snapMeta('Saved to Downloads.');
+});
+$('snapShareBtn').addEventListener('click', async () => { if (snapBlob) { try { await navigator.share({ files: [await snapFile()] }); } catch (e) {} } });
+$('snapClose').addEventListener('click', () => snapView.close());
+snapView.addEventListener('close', () => {
+  if (dl && dl.kind === 'snap' && dl.on) { try { bc.send(JSON.stringify({ t: 'gx', id: dl.id })); } catch (e) {} dl.on = false; }
+  snapBusy = false; setCropping(false); requestShot();
+});
+$('snapBtn').addEventListener('click', e => { e.stopPropagation(); takeSnap(false); });
+$('snapShare1').addEventListener('click', () => takeSnap(false));
+$('snapShareAll').addEventListener('click', () => takeSnap(true));
+
 // ================= Find my laptop =================
 let findOn = false, findTimer = null;
 function setFind(on, fromLaptop = false) {
@@ -1578,7 +1801,7 @@ function showDl(name, note, pct, actions) {
 }
 function onDlMsg(m) {
   if (!dl || m.id !== dl.id) return;
-  if (m.t === 'gs') { dl.on = true; dl.size = m.size; dl.name = m.name; showDl(dl.name, `0 of ${fmtSize(dl.size)}`, 0); }
+  if (m.t === 'gs') { dl.on = true; dl.size = m.size; dl.name = m.name; if (dl.kind === 'snap') snapMeta('Receiving…'); else showDl(dl.name, `0 of ${fmtSize(dl.size)}`, 0); }
   else if (m.t === 'gerr') dlFail(m.err || "Couldn't get that file.");
   else if (m.t === 'ge') dlDone();
 }
@@ -1588,13 +1811,15 @@ function onDlChunk(buf) {
   if (!dl.tick || now - dl.tick > 250) {
     dl.tick = now;
     const secs = (now - dl.t0) / 1000, speed = secs > 0.5 ? dl.got / secs : 0;
+    if (dl.kind === 'snap') { snapMeta(`Receiving… ${Math.round(dl.got / dl.size * 100)}%`); return; }
     showDl(dl.name, `${fmtSize(dl.got)} of ${fmtSize(dl.size)}${speed ? ` · ${fmtSize(speed)}/s` : ''}`, dl.size ? dl.got / dl.size * 100 : 0);
   }
 }
-function dlFail(text) { if (!dl) return; dl.on = false; dl.done = true; dl.parts = []; showDl(dl.name, text, 0); }
+function dlFail(text) { if (!dl) return; dl.on = false; dl.done = true; dl.parts = []; if (dl.kind === 'snap') { snapBusy = false; snapMeta(text); return; } showDl(dl.name, text, 0); }
 function dlDone() {
   const type = mimeOf(dl.name);
   const blob = new Blob(dl.parts, { type });
+  if (dl.kind === 'snap') { dl.parts = []; dl.on = false; dl.done = true; snapBusy = false; showSnap(blob, dl.name); requestShot(); return; }
   dl.parts = []; dl.on = false; dl.done = true;
   const file = new File([blob], dl.name, { type });
   dl.url = URL.createObjectURL(blob);

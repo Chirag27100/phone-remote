@@ -71,6 +71,7 @@
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.5"/></symbol>
   <symbol id="i-alarm" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2 1.5M4 5l3-2M20 5l-3-2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19.5h20"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 8h3v3H8zM13 13h3v3h-3zM13 8h3M8 13v3"/></symbol>
 </svg>
@@ -160,6 +161,7 @@
           <button class="prev-btn" id="prevBtn" aria-pressed="false" aria-label="Show the laptop screen"><svg class="ic"><use href="#i-eye"/></svg><span>Screen</span></button>
           <button class="prev-btn" id="zoomBtn" hidden aria-label="Zoom the screen preview"><svg class="ic"><use href="#i-zoom"/></svg><span>1×</span></button>
           <button class="prev-btn" id="keysBtn" aria-pressed="false" aria-label="Show keys"><svg class="ic"><use href="#i-keys"/></svg><span>Keys</span></button>
+          <button class="prev-btn" id="snapBtn" aria-label="Screenshot to this phone"><svg class="ic"><use href="#i-camera"/></svg><span>Shot</span></button>
         </div><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
       <div id="strip" aria-label="Scroll strip"><svg class="ic"><use href="#i-up"/></svg><div class="grip"></div><svg class="ic"><use href="#i-down"/></svg></div>
       <div class="btns">
@@ -230,6 +232,7 @@
         <input id="appSearch" type="search" placeholder="Search apps and tabs" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search apps and tabs">
         <button class="iconbtn" id="appsRefresh" aria-label="Refresh"><svg class="ic"><use href="#i-refresh"/></svg></button>
       </div>
+      <div class="shortcuts" id="shortcuts" aria-label="Shortcuts"></div>
       <div class="apps-list" id="appsList" aria-live="polite"><p class="empty">Loading what's open on your laptop…</p></div>
     </section>
 
@@ -264,6 +267,14 @@
             <a class="btn quiet" id="clipOpen" target="_blank" rel="noopener noreferrer" hidden><svg class="ic"><use href="#i-link"/></svg>Open here</a>
           </div>
         </div>
+      </div>
+      <div class="sh-card">
+        <h3>Screenshot to phone</h3>
+        <div class="sh-row">
+          <button class="btn quiet" id="snapShare1" type="button"><svg class="ic"><use href="#i-camera"/></svg>This screen</button>
+          <button class="btn quiet" id="snapShareAll" type="button"><svg class="ic"><use href="#i-desktop"/></svg>All screens</button>
+        </div>
+        <p class="sh-hint">Full quality. Save it, share it, or crop a part of it first.</p>
       </div>
       <div class="sh-card">
         <h3>Laptop files</h3>
@@ -361,6 +372,42 @@
 </aside>
 
 <!-- ================= settings ================= -->
+<!-- Add a shortcut: an app from the Start menu, the tab open in a browser, or a website -->
+<dialog class="sheet tall" id="scSheet" aria-labelledby="scTitle">
+  <div class="sheet-head">
+    <h2 id="scTitle">Add a shortcut</h2>
+    <button class="iconbtn" id="scClose" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="sheet-body">
+    <p class="label">Open in a browser now</p>
+    <div class="list sc-list" id="scTabs"></div>
+    <p class="label">A website</p>
+    <form class="field" id="scSiteForm" autocomplete="off">
+      <input id="scUrl" placeholder="youtube.com or a full link" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Website address">
+      <button class="btn" type="submit">Add</button>
+    </form>
+    <p class="label">Apps on the laptop</p>
+    <input class="sc-search" id="scSearch" type="search" placeholder="Search apps" autocomplete="off" aria-label="Search apps">
+    <div class="list sc-list" id="scApps"></div>
+  </div>
+</dialog>
+
+<!-- Screenshot from the laptop: save, share or crop -->
+<dialog class="scanview" id="snapView" aria-label="Screenshot from the laptop">
+  <div class="sv-top">
+    <button class="iconbtn sv-btn" id="snapClose" type="button" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
+    <div class="sv-title"><b id="snapName">Screenshot</b><small id="snapMeta">Taking the screenshot…</small></div>
+  </div>
+  <div class="snap-stage" id="snapStage"><img id="snapImg" alt="Screenshot of the laptop"><div class="snap-sel" id="snapSel" hidden></div></div>
+  <div class="sv-bar">
+    <div class="sv-btns">
+      <button class="btn quiet" id="snapCrop" type="button">Crop</button>
+      <button class="btn quiet" id="snapShareBtn" type="button" hidden>Share…</button>
+      <button class="btn" id="snapSave" type="button">Save</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- Laptop files: browse and send one to this phone -->
 <dialog class="sheet tall" id="filesSheet" aria-labelledby="filesTitle">
   <div class="sheet-head">

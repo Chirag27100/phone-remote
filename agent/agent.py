@@ -70,11 +70,12 @@ import notify  # Windows notifications: things that arrived from the phone (agen
 import brightness  # laptop screen and monitor brightness (agent/brightness.py)
 import findme  # Find my laptop: a loud alarm (agent/findme.py)
 import laptopfiles  # Downloads, Desktop, Documents... for the phone (agent/laptopfiles.py)
+import launcher  # Start menu apps for the phone's shortcuts (agent/launcher.py)
 
 SHARE_COMMANDS = ("notify", "open", "clip", "getclip", "getclipimg", "np", "art", "setvol", "reveal", "mixer", "appvol", "seek", "status", "bright",
-                  "find", "ls")
+                  "find", "ls", "sapps", "launch")
 
-APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab")
+APPS_COMMANDS = ("wins", "focus", "tab", "icon", "closewin", "closetab", "taburl")
 
 # Commands that need the normal desktop: Windows ignores them on the lock screen
 INPUT_COMMANDS = ("m", "s", "c", "d", "u", "k", "txt")
@@ -511,6 +512,8 @@ class Agent:
             ok = self._uia is not None and winapps.close_tab(
                 int(msg["win"]), int(msg.get("i", -1)), str(msg.get("title", "")))
             return {"closed": msg.get("title"), "ok": bool(ok)}
+        if t == "taburl":  # the address of a browser window's current tab (to pin it as a shortcut)
+            return {"taburl": winapps.active_url(int(msg["win"])) if self._uia is not None else "", "win": msg.get("win")}
         if t == "icon":
             exe = str(msg.get("exe", ""))
             png = winapps.icon_png(self.exe_paths.get(exe, ""))
@@ -743,6 +746,12 @@ class Agent:
                 else:
                     await self.find_stop()
                     reply({"find": False})
+            elif t == "sapps":  # the Start menu's apps, for adding shortcuts
+                reply({"sapps": await self.loop.run_in_executor(None, launcher.start_apps, bool(msg.get("fresh")))})
+            elif t == "launch":  # open a Start menu app (only ids from that list)
+                ok = await self.loop.run_in_executor(None, launcher.launch, str(msg.get("id", ""))[:400])
+                log.info("Launch %s: %s", str(msg.get("name", ""))[:60] or "app", "opened" if ok else "refused")
+                reply({"launched": msg.get("id"), "ok": ok})
             elif t == "ls":  # laptop files: one folder inside Downloads, Desktop, Documents, Pictures or Videos
                 try:
                     out = await run(laptopfiles.listing, str(msg.get("root", "downloads")), str(msg.get("path", "")))
@@ -809,6 +818,30 @@ class Agent:
         rx = share.Receiver(log)
         framer = screen.Framer()  # remembers the last preview frame, to skip unchanged ones
         stop_get = set()  # downloads the phone cancelled
+
+        async def send_bytes(fid, name, data):
+            send({"t": "gs", "id": fid, "name": name, "size": len(data)})
+            for off in range(0, len(data), 60 * 1024):
+                if fid in stop_get:
+                    stop_get.discard(fid)
+                    return
+                while channel.readyState == "open" and channel.bufferedAmount > 4 * 1024 * 1024:
+                    await asyncio.sleep(0.005)
+                if channel.readyState != "open":
+                    return
+                channel.send(data[off:off + 60 * 1024])
+            send({"t": "ge", "id": fid})
+
+        async def snap(fid, everything):
+            """Screenshot to the phone: the screen the cursor is on (or all of them), full resolution."""
+            try:
+                data, ext = await self.loop.run_in_executor(self.screen_pool, screen.snapshot, everything)
+                name = time.strftime("Screenshot %Y-%m-%d %H.%M.%S.") + ext
+                await send_bytes(fid, name, data)
+                log.info("Screenshot to the phone (%d KB)", len(data) // 1024)
+            except Exception as e:
+                log.exception("Screenshot failed")
+                send({"t": "gerr", "id": fid, "err": "Couldn't take the screenshot."})
 
         async def send_file(fid, root, rel):
             """A laptop file to the phone: a header, the bytes in 60 KB pieces, then an end mark."""
@@ -900,6 +933,8 @@ class Agent:
                     asyncio.ensure_future(send_file(str(m.get("id", ""))[:40], str(m.get("root", "")), str(m.get("path", ""))))
                 elif t == "gx":
                     stop_get.add(str(m.get("id", ""))[:40])
+                elif t == "snap":  # screenshot to the phone
+                    asyncio.ensure_future(snap(str(m.get("id", ""))[:40], bool(m.get("all"))))
                 elif t == "point":  # tapped on the screen preview: put the cursor there
                     mover.flush()
                     fx, fy, click = float(m.get("x", 0)), float(m.get("y", 0)), bool(m.get("click"))
