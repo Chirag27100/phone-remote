@@ -768,3 +768,6 @@ dialog.sheet { border-radius:var(--r-xl) var(--r-xl) 0 0; }
 .sc.add.done .sc-ic { background:var(--ink); color:var(--bg); box-shadow:none; }
 .sc.add.done .sc-ic .ic { color:var(--bg); }
 @media (prefers-reduced-motion: reduce) { .shortcuts.editing .sc .sc-ic { animation:none; } }
+
+/* Send under the touchpad: quick double taps (Send, then Enter) with no zoom or delay */
+.typer .btn { touch-action:manipulation; }

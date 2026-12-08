@@ -1960,15 +1960,25 @@ $$('[data-k]').forEach(b => {
 });
 
 // ================= typing (paused feature: unchanged behaviour) =================
-let txtTimer = null, txtId = null;
+let txtTimer = null, txtId = null, txtSentAt = 0;
 function note(text, cls) { const n = $('txtNote'); n.textContent = text; n.className = 'msg' + (cls ? ' ' + cls : ''); }
 function sendText() {
   const v = $('txt').value;
-  if (!v) return;
+  // A second tap on Send right after sending (the box is empty now) presses Enter on the laptop,
+  // so the message goes out in a chat, a search box, a form...
+  if (!v) {
+    if (Date.now() - txtSentAt < 600 && (isDirect() || (relayUp && agentOnline))) {
+      txtSentAt = 0;
+      send({ t: 'k', k: 'enter' });
+      note('Typed, then pressed Enter', 'ok');
+    }
+    return;
+  }
   if (!isDirect() && (!relayUp || agentOnline === false)) { note('Not sent. The laptop is offline.', 'bad'); return; }
   if (laptopLocked) { note('Not sent. The laptop is locked.', 'bad'); return; }
   txtId = Math.random().toString(36).slice(2, 8);
   send({ t: 'txt', v, id: txtId });
+  txtSentAt = Date.now();
   $('txt').value = '';
   note('Sending…');
   clearTimeout(txtTimer);
