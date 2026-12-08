@@ -69,9 +69,9 @@
   <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.3-1-1.6-1-2.6 0-.8.6-1.4 1.5-1.4H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M20.5 3.5 10 14"/><path d="M20.5 3.5 14 20.5l-4-6.5-6.5-4z"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
-  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.5"/></symbol>
   <symbol id="i-alarm" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2 1.5M4 5l3-2M20 5l-3-2"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4 4 9-9"/></symbol>
   <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19.5h20"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 8h3v3H8zM13 13h3v3h-3zM13 8h3M8 13v3"/></symbol>
 </svg>
@@ -161,7 +161,6 @@
           <button class="prev-btn" id="prevBtn" aria-pressed="false" aria-label="Show the laptop screen"><svg class="ic"><use href="#i-eye"/></svg><span>Screen</span></button>
           <button class="prev-btn" id="zoomBtn" hidden aria-label="Zoom the screen preview"><svg class="ic"><use href="#i-zoom"/></svg><span>1×</span></button>
           <button class="prev-btn" id="keysBtn" aria-pressed="false" aria-label="Show keys"><svg class="ic"><use href="#i-keys"/></svg><span>Keys</span></button>
-          <button class="prev-btn" id="snapBtn" aria-label="Screenshot to this phone"><svg class="ic"><use href="#i-camera"/></svg><span>Shot</span></button>
         </div><div class="hint">Tap to click · two fingers to scroll or right-click</div></div>
       <div id="strip" aria-label="Scroll strip"><svg class="ic"><use href="#i-up"/></svg><div class="grip"></div><svg class="ic"><use href="#i-down"/></svg></div>
       <div class="btns">
@@ -269,23 +268,9 @@
         </div>
       </div>
       <div class="sh-card">
-        <h3>Screenshot to phone</h3>
-        <div class="sh-row">
-          <button class="btn quiet" id="snapShare1" type="button"><svg class="ic"><use href="#i-camera"/></svg>This screen</button>
-          <button class="btn quiet" id="snapShareAll" type="button"><svg class="ic"><use href="#i-desktop"/></svg>All screens</button>
-        </div>
-        <p class="sh-hint">Full quality. Save it, share it, or crop a part of it first.</p>
-      </div>
-      <div class="sh-card">
         <h3>Laptop files</h3>
         <button class="btn quiet" id="filesOpen" type="button"><svg class="ic"><use href="#i-folder"/></svg>Browse Downloads, Desktop, Documents…</button>
         <p class="sh-hint">Pick any file there and it comes to this phone over your Wi-Fi.</p>
-      </div>
-      <div class="sh-card">
-        <h3>Scan a document</h3>
-        <label class="btn quiet"><svg class="ic"><use href="#i-camera"/></svg>Photo of a page or whiteboard
-          <input type="file" id="scanInput" accept="image/*" capture="environment" hidden></label>
-        <p class="sh-hint">It's straightened and cleaned up, then saved on the laptop in Downloads › Phone Remote.</p>
       </div>
       <div class="sh-card">
         <h3>Photos and files</h3>
@@ -392,22 +377,6 @@
   </div>
 </dialog>
 
-<!-- Screenshot from the laptop: save, share or crop -->
-<dialog class="scanview" id="snapView" aria-label="Screenshot from the laptop">
-  <div class="sv-top">
-    <button class="iconbtn sv-btn" id="snapClose" type="button" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
-    <div class="sv-title"><b id="snapName">Screenshot</b><small id="snapMeta">Taking the screenshot…</small></div>
-  </div>
-  <div class="snap-stage" id="snapStage"><img id="snapImg" alt="Screenshot of the laptop"><div class="snap-sel" id="snapSel" hidden></div></div>
-  <div class="sv-bar">
-    <div class="sv-btns">
-      <button class="btn quiet" id="snapCrop" type="button">Crop</button>
-      <button class="btn quiet" id="snapShareBtn" type="button" hidden>Share…</button>
-      <button class="btn" id="snapSave" type="button">Save</button>
-    </div>
-  </div>
-</dialog>
-
 <!-- Laptop files: browse and send one to this phone -->
 <dialog class="sheet tall" id="filesSheet" aria-labelledby="filesTitle">
   <div class="sheet-head">
@@ -425,27 +394,6 @@
       <div class="sh-row" id="dlActions"></div>
     </div>
     <div class="list files-list" id="filesList"></div>
-  </div>
-</dialog>
-
-<!-- Scan: adjust the corners, then send the straightened page to the laptop -->
-<dialog class="scanview" id="scanView" aria-label="Scan a document">
-  <div class="sv-top">
-    <button class="iconbtn sv-btn" id="svClose" type="button" aria-label="Close"><svg class="ic"><use href="#i-close"/></svg></button>
-    <div class="sv-title"><b>Drag the corners to the page's edges</b><small>Then send it: it's straightened on the way</small></div>
-  </div>
-  <div class="sv-stage" id="svStage">
-    <canvas id="svCanvas"></canvas>
-    <div class="sv-h" data-i="0"></div><div class="sv-h" data-i="1"></div><div class="sv-h" data-i="2"></div><div class="sv-h" data-i="3"></div>
-  </div>
-  <div class="sv-preview" id="svPreview" hidden><img id="svOut" alt="The straightened page"></div>
-  <div class="sv-bar">
-    <label class="sv-opt"><input type="checkbox" class="switch" id="svBw"> Black and white</label>
-    <div class="sv-btns">
-      <button class="btn quiet" id="svRetake" type="button">Retake</button>
-      <button class="btn quiet" id="svLook" type="button">Preview</button>
-      <button class="btn" id="svSend" type="button">Send to laptop</button>
-    </div>
   </div>
 </dialog>
 

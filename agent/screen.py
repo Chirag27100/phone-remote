@@ -113,30 +113,6 @@ class Framer:
         return True
 
 
-def snapshot(everything: bool = False):
-    """A full-resolution screenshot for the phone: the screen the cursor is on (or every
-    screen). PNG keeps text crisp; a very large one is sent as a high-quality JPEG instead."""
-    from PIL import ImageGrab
-    _dpi_aware()
-    if everything:
-        img = ImageGrab.grab(all_screens=True)
-    else:
-        pt = wintypes.POINT()
-        user32.GetCursorPos(ctypes.byref(pt))
-        mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
-        user32.GetMonitorInfoW(user32.MonitorFromPoint(pt, 2), ctypes.byref(mi))
-        m = mi.rcMonitor
-        img = ImageGrab.grab(bbox=(m.left, m.top, m.right, m.bottom), all_screens=True)
-    img = img.convert("RGB")
-    out = io.BytesIO()
-    img.save(out, "PNG", compress_level=3)
-    if out.tell() <= 12 * 1024 * 1024:
-        return out.getvalue(), "png"
-    out = io.BytesIO()
-    img.save(out, "JPEG", quality=92)
-    return out.getvalue(), "jpg"
-
-
 def frame(width: int = 720, zoom: float = 1.0) -> bytes:
     """One frame, always (no change detection)."""
     return Framer().frame(width, zoom)

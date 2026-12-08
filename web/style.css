@@ -181,7 +181,10 @@
   .volume .mute { padding:0 18px; border-left:1px solid var(--line); border-right:1px solid var(--line); }
 
   /* ================= apps mode ================= */
-  .m-apps { grid-template-columns:1fr; grid-template-rows:auto auto 1fr; gap:10px; }
+  .m-apps { display:flex; flex-direction:column; gap:10px; } /* search, shortcuts, a note now and then, then the list takes the rest */
+.m-apps[hidden] { display:none; }
+.m-apps .apps-list { flex:1; }
+.sc-note { margin:-4px 4px 0; }
   .apps-head { display:flex; gap:6px; align-items:center; }
   .apps-head input { flex:1; min-width:0; height:44px; border:0; border-radius:var(--r-sm); padding:0 14px; font:inherit; font-size:16px;
     background:var(--surface); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line); -webkit-user-select:text; user-select:text; }
@@ -728,27 +731,6 @@ dialog.sheet { border-radius:var(--r-xl) var(--r-xl) 0 0; }
 .files-dl small { color:var(--muted); font-size:13px; }
 .files-dl .sh-row .btn { height:42px; display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:0 18px; text-decoration:none; }
 
-/* Scan editor */
-.scanview { width:100vw; height:100vh; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:#000; color:#fff; overflow:hidden; }
-.scanview[open] { display:grid; grid-template-rows:auto 1fr auto; }
-.scanview::backdrop { background:#000; }
-.sv-top { display:flex; align-items:center; gap:12px; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px; }
-.sv-btn { background:rgba(255,255,255,.14); color:#fff; }
-.sv-title { display:grid; min-width:0; }
-.sv-title b { font-size:15.5px; }
-.sv-title small { color:rgba(255,255,255,.65); font-size:12.5px; }
-.sv-stage { position:relative; min-height:0; margin:0 12px; touch-action:none; }
-.sv-stage canvas { position:absolute; inset:0; width:100%; height:100%; }
-.sv-h { position:absolute; width:44px; height:44px; margin:-22px 0 0 -22px; border-radius:50%; border:3px solid #fff; background:rgba(164,114,255,.35);
-  box-shadow:0 2px 10px rgba(0,0,0,.5); touch-action:none; cursor:grab; }
-.sv-preview { position:relative; min-height:0; margin:0 12px; grid-row:2; }
-.sv-preview img { position:absolute; inset:0; margin:auto; max-width:100%; max-height:100%; object-fit:contain; border-radius:10px; background:#fff; }
-.sv-bar { display:grid; gap:12px; padding:12px 16px calc(env(safe-area-inset-bottom) + 16px); }
-.sv-opt { display:flex; align-items:center; gap:10px; font-size:14.5px; justify-self:center; }
-.sv-btns { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
-.sv-btns .btn { min-width:96px; }
-.sv-btns .btn.quiet { background:rgba(255,255,255,.16); color:#fff; }
-.sv-btns #svSend { background:#fff; color:#111; }
 
 /* Shortcuts (Apps tab) */
 .shortcuts { display:flex; gap:12px; overflow-x:auto; padding:2px 2px 4px; scrollbar-width:none; }
@@ -761,7 +743,8 @@ dialog.sheet { border-radius:var(--r-xl) var(--r-xl) 0 0; }
 .sc-ic img { width:32px; height:32px; }
 .sc-ic .ic { width:24px; height:24px; color:var(--ink); }
 .sc.add .sc-ic { background:none; color:var(--ink); }
-.sc > span:last-child { max-width:68px; font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sc .sc-name { max-width:68px; font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.shortcuts, .sc-note { min-width:0; }
 .sc.busy .sc-ic { animation:scPulse .8s ease 2; }
 @keyframes scPulse { 50% { box-shadow:0 0 0 4px var(--accent-soft), inset 0 0 0 1px var(--line); } }
 .sc-list { border-radius:var(--r-xl); background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); padding:2px 14px; max-height:46vh; overflow:auto; }
@@ -773,10 +756,15 @@ dialog.sheet { border-radius:var(--r-xl) var(--r-xl) 0 0; }
 .sc-search { width:100%; height:44px; border:0; border-radius:999px; padding:0 18px; font:inherit; font-size:16px;
   background:var(--surface); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line); }
 
-/* Screenshot viewer */
-.snap-stage { position:relative; min-height:0; margin:0 12px; touch-action:none; }
-.snap-stage img { position:absolute; inset:0; margin:auto; max-width:100%; max-height:100%; object-fit:contain; border-radius:8px; }
-.snap-stage.cropping { cursor:crosshair; }
-.snap-sel { position:absolute; border:2px solid #fff; box-shadow:0 0 0 9999px rgba(0,0,0,.5); border-radius:4px; pointer-events:none; }
-#snapView .sv-btns .btn.quiet { background:rgba(255,255,255,.16); color:#fff; }
-#snapView #snapSave { background:#fff; color:#111; }
+
+/* Shortcuts: edit mode (hold a tile) */
+.sc { position:relative; }
+.shortcuts { padding-top:8px; }
+.shortcuts.editing .sc:not(.add) .sc-ic { animation:scWiggle .26s ease-in-out infinite alternate; }
+.shortcuts.editing .sc:not(.add):nth-child(2n) .sc-ic { animation-delay:-.13s; }
+@keyframes scWiggle { from { transform:rotate(-2.5deg); } to { transform:rotate(2.5deg); } }
+.sc-x { position:absolute; top:-6px; left:2px; width:24px; height:24px; border-radius:50%; display:grid; place-items:center;
+  background:var(--bad); color:#fff; font-size:18px; font-weight:700; line-height:1; box-shadow:0 0 0 2px var(--bg); }
+.sc.add.done .sc-ic { background:var(--ink); color:var(--bg); box-shadow:none; }
+.sc.add.done .sc-ic .ic { color:var(--bg); }
+@media (prefers-reduced-motion: reduce) { .shortcuts.editing .sc .sc-ic { animation:none; } }

@@ -819,30 +819,6 @@ class Agent:
         framer = screen.Framer()  # remembers the last preview frame, to skip unchanged ones
         stop_get = set()  # downloads the phone cancelled
 
-        async def send_bytes(fid, name, data):
-            send({"t": "gs", "id": fid, "name": name, "size": len(data)})
-            for off in range(0, len(data), 60 * 1024):
-                if fid in stop_get:
-                    stop_get.discard(fid)
-                    return
-                while channel.readyState == "open" and channel.bufferedAmount > 4 * 1024 * 1024:
-                    await asyncio.sleep(0.005)
-                if channel.readyState != "open":
-                    return
-                channel.send(data[off:off + 60 * 1024])
-            send({"t": "ge", "id": fid})
-
-        async def snap(fid, everything):
-            """Screenshot to the phone: the screen the cursor is on (or all of them), full resolution."""
-            try:
-                data, ext = await self.loop.run_in_executor(self.screen_pool, screen.snapshot, everything)
-                name = time.strftime("Screenshot %Y-%m-%d %H.%M.%S.") + ext
-                await send_bytes(fid, name, data)
-                log.info("Screenshot to the phone (%d KB)", len(data) // 1024)
-            except Exception as e:
-                log.exception("Screenshot failed")
-                send({"t": "gerr", "id": fid, "err": "Couldn't take the screenshot."})
-
         async def send_file(fid, root, rel):
             """A laptop file to the phone: a header, the bytes in 60 KB pieces, then an end mark."""
             try:
@@ -933,8 +909,6 @@ class Agent:
                     asyncio.ensure_future(send_file(str(m.get("id", ""))[:40], str(m.get("root", "")), str(m.get("path", ""))))
                 elif t == "gx":
                     stop_get.add(str(m.get("id", ""))[:40])
-                elif t == "snap":  # screenshot to the phone
-                    asyncio.ensure_future(snap(str(m.get("id", ""))[:40], bool(m.get("all"))))
                 elif t == "point":  # tapped on the screen preview: put the cursor there
                     mover.flush()
                     fx, fy, click = float(m.get("x", 0)), float(m.get("y", 0)), bool(m.get("click"))

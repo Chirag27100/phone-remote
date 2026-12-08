@@ -1254,7 +1254,7 @@ function setPreview(on, quiet) {
   else { clearTimeout(shotTimer); if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = null; } $('padShot').removeAttribute('src'); }
 }
 function requestShot() {
-  if (!previewOn || shotPending || snapBusy || document.hidden || !bulkOpen()) return;
+  if (!previewOn || shotPending || document.hidden || !bulkOpen()) return;
   shotPending = true;
   const w = Math.round(Math.min(1280, Math.max(320, $('pad').clientWidth * (devicePixelRatio || 1))));
   bc.send(JSON.stringify({ t: 'shot', w, z: shotZoom, fresh: !shotUrl })); // fresh: nothing shown yet, so send a frame even if unchanged
@@ -1494,35 +1494,69 @@ const saveShortcuts = () => store.set(SC_KEY, JSON.stringify(shortcuts.slice(0, 
 const SC_COLORS = ['#7A3CFF', '#2F7CF6', '#139C55', '#E0464B', '#D98E04', '#E0569B', '#0E9AA7', '#5C5C66'];
 const scColor = s => SC_COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % SC_COLORS.length];
 const hostOf = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+// Hold a tile (about half a second) to edit: the tiles wiggle with a remove badge, like a phone's
+// home screen. Tap a badge to remove that shortcut; tap Done (or anywhere else) to finish.
+// Touch events, not pointer events: iOS cancels a held pointer for its own long-press menu.
+let scEditing = false, scJustHeld = 0;
+function setScEditing(on) {
+  scEditing = on;
+  renderShortcuts();
+  if (on) { appsNote('Tap \u2212 to remove a shortcut. Tap Done when you\u2019re finished.'); tapHaptic(); }
+}
+const tapHaptic = () => { try { navigator.vibrate && navigator.vibrate(12); } catch (e) {} };
+function holdToEdit(el) {
+  let timer = null, x0 = 0, y0 = 0;
+  const start = (x, y) => { x0 = x; y0 = y; clearTimeout(timer); timer = setTimeout(() => { scJustHeld = Date.now(); setScEditing(true); }, 450); };
+  const stop = () => clearTimeout(timer);
+  el.addEventListener('touchstart', e => { if (e.touches.length === 1) start(e.touches[0].clientX, e.touches[0].clientY); else stop(); }, { passive: true });
+  el.addEventListener('touchmove', e => { const t = e.touches[0]; if (t && Math.hypot(t.clientX - x0, t.clientY - y0) > 10) stop(); }, { passive: true }); // scrolling the row
+  el.addEventListener('touchend', stop); el.addEventListener('touchcancel', stop);
+  el.addEventListener('mousedown', e => { if (e.button === 0) start(e.clientX, e.clientY); });
+  el.addEventListener('mouseup', stop); el.addEventListener('mouseleave', stop);
+  el.addEventListener('contextmenu', e => { e.preventDefault(); stop(); scJustHeld = Date.now(); setScEditing(true); }); // right-click, or Android's long-press
+}
 function renderShortcuts() {
   const box = $('shortcuts'); box.textContent = '';
+  box.classList.toggle('editing', scEditing);
   for (const s of shortcuts) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'sc';
     const ic = document.createElement('span'); ic.className = 'sc-ic';
     ic.style.background = scColor(s.name); ic.textContent = s.name.trim().charAt(0).toUpperCase() || '?';
-    const n = document.createElement('span'); n.textContent = s.name;
+    const n = document.createElement('span'); n.className = 'sc-name'; n.textContent = s.name;
     b.append(ic, n);
-    b.title = s.k === 'site' ? s.url : 'Open ' + s.name;
-    let held = null, long = false;
-    b.addEventListener('pointerdown', () => { long = false; held = setTimeout(() => { long = true; removeShortcut(s); }, 600); });
-    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => clearTimeout(held));
-    b.addEventListener('contextmenu', e => { e.preventDefault(); });
-    b.addEventListener('click', () => { if (!long) openShortcut(s, b); });
+    if (scEditing) {
+      const x = document.createElement('span'); x.className = 'sc-x'; x.textContent = '\u2212'; x.setAttribute('aria-hidden', 'true');
+      b.append(x);
+      b.setAttribute('aria-label', 'Remove ' + s.name);
+      b.title = 'Remove ' + s.name;
+    } else b.title = s.k === 'site' ? s.url : 'Open ' + s.name;
+    holdToEdit(b);
+    b.addEventListener('click', () => {
+      if (Date.now() - scJustHeld < 600) return; // the hold that started editing isn't a tap
+      if (scEditing) { removeShortcut(s); return; }
+      openShortcut(s, b);
+    });
     box.append(b);
   }
-  const add = document.createElement('button'); add.type = 'button'; add.className = 'sc add';
-  add.innerHTML = '<span class="sc-ic"><svg class="ic"><use href="#i-plus"/></svg></span><span>Add</span>';
-  add.addEventListener('click', openScSheet);
+  const add = document.createElement('button'); add.type = 'button'; add.className = 'sc add' + (scEditing ? ' done' : '');
+  add.innerHTML = scEditing ? '<span class="sc-ic"><svg class="ic"><use href="#i-check"/></svg></span><span class="sc-name">Done</span>'
+    : '<span class="sc-ic"><svg class="ic"><use href="#i-plus"/></svg></span><span class="sc-name">Add</span>';
+  add.addEventListener('click', () => { if (Date.now() - scJustHeld < 600) return; if (scEditing) setScEditing(false); else openScSheet(); });
   box.append(add);
 }
 function removeShortcut(s) {
-  if (!confirm(`Remove ${s.name} from your shortcuts?`)) return;
-  shortcuts = shortcuts.filter(x => x !== s); saveShortcuts(); renderShortcuts();
+  shortcuts = shortcuts.filter(x => x !== s); saveShortcuts();
+  tapHaptic();
+  if (!shortcuts.length) scEditing = false;
+  renderShortcuts();
+  appsNote(`${s.name} removed.`);
 }
+// Tapping anywhere outside the row, or switching mode, ends editing
+document.addEventListener('pointerdown', e => { if (scEditing && !e.target.closest('#shortcuts') && Date.now() - scJustHeld > 600) setScEditing(false); });
 function addShortcut(s) {
   shortcuts = shortcuts.filter(x => !(x.k === s.k && (s.k === 'app' ? x.id === s.id : x.url === s.url)));
   shortcuts.push(s); saveShortcuts(); renderShortcuts();
-  appsNote(`${s.name} added. Tap it to open; hold to remove.`);
+  appsNote(`${s.name} added. Tap it to open. Hold any shortcut to remove one.`);
 }
 function appsNote(text) {
   let n = $('scNote');
@@ -1610,100 +1644,6 @@ $('scSiteForm').addEventListener('submit', e => {
 $('scClose').addEventListener('click', () => scSheet.close());
 scSheet.addEventListener('click', e => { if (e.target === scSheet) scSheet.close(); });
 renderShortcuts();
-
-// ================= screenshot to phone =================
-// A full-resolution picture of the laptop screen, over the bulk lane (like a laptop file).
-// Save it, share it, or crop a part first. The screen preview pauses while it comes.
-var snapBusy = false; // var: the preview code above can ask before this line has run
-let snapBlob = null, snapUrl = null, snapCrop = null, cropping = false;
-const snapView = $('snapView');
-const snapMeta = text => { $('snapMeta').textContent = text; };
-async function takeSnap(all = false) {
-  if (!bulkOpen()) {
-    if (mode === 'pad') { const l = $('lat'); l.hidden = false; l.textContent = 'Screenshots need the direct link (same Wi-Fi)'; setTimeout(renderLat, 4000); }
-    else shareNote('Screenshots need the direct link: be on the same Wi-Fi as the laptop.', 'bad');
-    return;
-  }
-  snapBusy = true;
-  for (let i = 0; i < 30 && shotPending; i++) await new Promise(r => setTimeout(r, 50)); // let a preview frame in flight land first
-  if (dl && dl.on) { try { bc.send(JSON.stringify({ t: 'gx', id: dl.id })); } catch (e) {} }
-  dl = { id: Math.random().toString(36).slice(2, 10), kind: 'snap', name: 'Screenshot', size: 0, got: 0, parts: [], on: false, t0: Date.now() };
-  setCropping(false); snapCrop = null; $('snapImg').removeAttribute('src'); $('snapName').textContent = 'Screenshot';
-  snapMeta(all ? 'Taking a screenshot of all screens…' : 'Taking the screenshot…');
-  $('snapShareBtn').hidden = true; $('snapSave').disabled = $('snapCrop').disabled = true;
-  if (snapView.showModal) snapView.showModal(); else snapView.setAttribute('open', '');
-  bc.send(JSON.stringify({ t: 'snap', id: dl.id, all }));
-}
-function showSnap(blob, name) {
-  snapBlob = blob;
-  if (snapUrl) URL.revokeObjectURL(snapUrl);
-  snapUrl = URL.createObjectURL(blob);
-  const img = $('snapImg');
-  img.onload = () => snapMeta(`${img.naturalWidth} × ${img.naturalHeight} · ${fmtSize(blob.size)}`);
-  img.src = snapUrl;
-  $('snapName').textContent = name.replace(/\.(png|jpg)$/i, '');
-  $('snapSave').disabled = $('snapCrop').disabled = false;
-  const f = new File([blob], name, { type: blob.type });
-  $('snapShareBtn').hidden = !(navigator.canShare && navigator.canShare({ files: [f] }));
-  snapView.dataset.name = name;
-}
-// Crop: drag over the picture to pick a region; Save then saves only that part
-function setCropping(on) {
-  cropping = on;
-  $('snapStage').classList.toggle('cropping', on);
-  $('snapCrop').textContent = on ? (snapCrop ? 'Whole screen' : 'Cancel') : 'Crop';
-  if (!on) { snapCrop = null; $('snapSel').hidden = true; }
-  if (on) snapMeta('Drag over the part you want to keep');
-}
-$('snapCrop').addEventListener('click', () => setCropping(!cropping));
-(() => {
-  const stage = $('snapStage'), sel = $('snapSel');
-  let start = null;
-  const imgBox = () => { const img = $('snapImg'), r = img.getBoundingClientRect(), s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
-    const w = img.naturalWidth * s, h = img.naturalHeight * s; return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, w, h, s }; };
-  const clampPt = (e, b) => ({ x: Math.max(b.left, Math.min(b.left + b.w, e.clientX)), y: Math.max(b.top, Math.min(b.top + b.h, e.clientY)) });
-  stage.addEventListener('pointerdown', e => { if (!cropping || !$('snapImg').naturalWidth) return; e.preventDefault(); stage.setPointerCapture(e.pointerId); start = clampPt(e, imgBox()); });
-  stage.addEventListener('pointermove', e => {
-    if (!start) return;
-    const b = imgBox(), p = clampPt(e, b), sr = stage.getBoundingClientRect();
-    const x = Math.min(start.x, p.x), y = Math.min(start.y, p.y), w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y);
-    Object.assign(sel.style, { left: (x - sr.left) + 'px', top: (y - sr.top) + 'px', width: w + 'px', height: h + 'px' }); sel.hidden = w < 4 || h < 4;
-    snapCrop = w >= 8 && h >= 8 ? { x: (x - b.left) / b.s, y: (y - b.top) / b.s, w: w / b.s, h: h / b.s } : null;
-    if (snapCrop) snapMeta(`Selected ${Math.round(snapCrop.w)} × ${Math.round(snapCrop.h)}. Save keeps just this part.`);
-  });
-  const end = () => { start = null; if (cropping) $('snapCrop').textContent = snapCrop ? 'Whole screen' : 'Cancel'; };
-  stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
-})();
-async function snapFile() {
-  const name = snapView.dataset.name || 'Screenshot.png';
-  if (!snapCrop) return new File([snapBlob], name, { type: snapBlob.type });
-  const img = $('snapImg'), c = document.createElement('canvas');
-  c.width = Math.round(snapCrop.w); c.height = Math.round(snapCrop.h);
-  c.getContext('2d').drawImage(img, snapCrop.x, snapCrop.y, snapCrop.w, snapCrop.h, 0, 0, c.width, c.height);
-  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
-  return new File([blob], name.replace(/\.(png|jpg)$/i, ' (part).png'), { type: 'image/png' });
-}
-const isIOSDevice = () => /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-$('snapSave').addEventListener('click', async () => {
-  if (!snapBlob) return;
-  const f = await snapFile();
-  if (isIOSDevice() && navigator.canShare && navigator.canShare({ files: [f] })) { // iPhone: the share sheet's Save Image puts it in Photos
-    try { await navigator.share({ files: [f] }); } catch (e) {}
-    return;
-  }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name;
-  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-  snapMeta('Saved to Downloads.');
-});
-$('snapShareBtn').addEventListener('click', async () => { if (snapBlob) { try { await navigator.share({ files: [await snapFile()] }); } catch (e) {} } });
-$('snapClose').addEventListener('click', () => snapView.close());
-snapView.addEventListener('close', () => {
-  if (dl && dl.kind === 'snap' && dl.on) { try { bc.send(JSON.stringify({ t: 'gx', id: dl.id })); } catch (e) {} dl.on = false; }
-  snapBusy = false; setCropping(false); requestShot();
-});
-$('snapBtn').addEventListener('click', e => { e.stopPropagation(); takeSnap(false); });
-$('snapShare1').addEventListener('click', () => takeSnap(false));
-$('snapShareAll').addEventListener('click', () => takeSnap(true));
 
 // ================= Find my laptop =================
 let findOn = false, findTimer = null;
@@ -1801,7 +1741,7 @@ function showDl(name, note, pct, actions) {
 }
 function onDlMsg(m) {
   if (!dl || m.id !== dl.id) return;
-  if (m.t === 'gs') { dl.on = true; dl.size = m.size; dl.name = m.name; if (dl.kind === 'snap') snapMeta('Receiving…'); else showDl(dl.name, `0 of ${fmtSize(dl.size)}`, 0); }
+  if (m.t === 'gs') { dl.on = true; dl.size = m.size; dl.name = m.name; showDl(dl.name, `0 of ${fmtSize(dl.size)}`, 0); }
   else if (m.t === 'gerr') dlFail(m.err || "Couldn't get that file.");
   else if (m.t === 'ge') dlDone();
 }
@@ -1811,15 +1751,13 @@ function onDlChunk(buf) {
   if (!dl.tick || now - dl.tick > 250) {
     dl.tick = now;
     const secs = (now - dl.t0) / 1000, speed = secs > 0.5 ? dl.got / secs : 0;
-    if (dl.kind === 'snap') { snapMeta(`Receiving… ${Math.round(dl.got / dl.size * 100)}%`); return; }
     showDl(dl.name, `${fmtSize(dl.got)} of ${fmtSize(dl.size)}${speed ? ` · ${fmtSize(speed)}/s` : ''}`, dl.size ? dl.got / dl.size * 100 : 0);
   }
 }
-function dlFail(text) { if (!dl) return; dl.on = false; dl.done = true; dl.parts = []; if (dl.kind === 'snap') { snapBusy = false; snapMeta(text); return; } showDl(dl.name, text, 0); }
+function dlFail(text) { if (!dl) return; dl.on = false; dl.done = true; dl.parts = []; showDl(dl.name, text, 0); }
 function dlDone() {
   const type = mimeOf(dl.name);
   const blob = new Blob(dl.parts, { type });
-  if (dl.kind === 'snap') { dl.parts = []; dl.on = false; dl.done = true; snapBusy = false; showSnap(blob, dl.name); requestShot(); return; }
   dl.parts = []; dl.on = false; dl.done = true;
   const file = new File([blob], dl.name, { type });
   dl.url = URL.createObjectURL(blob);
@@ -1842,152 +1780,6 @@ $('dlCancel').addEventListener('click', () => {
   if (dl) { dl.on = false; dl.done = true; dl.parts = []; }
   $('filesDl').hidden = true;
 });
-
-// ================= scan a document with the camera =================
-// The page's corners are found automatically (the biggest bright shape in the photo), you can
-// drag them, and the page is straightened (a perspective warp) and cleaned up before it's sent.
-let sv = null;
-$('scanInput').addEventListener('change', async e => {
-  const f = e.target.files && e.target.files[0];
-  e.target.value = '';
-  if (f) openScan(f).catch(() => shareNote("Couldn't open that photo.", 'bad'));
-});
-async function openScan(file) {
-  let bmp;
-  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { bmp = await createImageBitmap(file); }
-  const s = Math.min(1, 2600 / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
-  const work = document.createElement('canvas'); work.width = w; work.height = h;
-  work.getContext('2d').drawImage(bmp, 0, 0, w, h);
-  sv = { work, w, h, pts: findCorners(work), view: null };
-  $('svPreview').hidden = true; $('svStage').hidden = false; $('svLook').textContent = 'Preview';
-  const d = $('scanView'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
-  requestAnimationFrame(drawScan);
-}
-function findCorners(work) {
-  const S = 360 / Math.max(work.width, work.height);
-  const W = Math.max(8, Math.round(work.width * S)), H = Math.max(8, Math.round(work.height * S));
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.filter = 'blur(1.5px)'; g.drawImage(work, 0, 0, W, H);
-  const px = g.getImageData(0, 0, W, H).data, N = W * H, gray = new Uint8Array(N), hist = new Array(256).fill(0);
-  for (let i = 0; i < N; i++) { const v = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8; gray[i] = v; hist[v]++; }
-  // Otsu: the threshold that best splits dark from light
-  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
-  let sB = 0, wB = 0, best = 0, th = 128;
-  for (let i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += i * hist[i];
-    const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best) { best = v; th = i; } }
-  // the biggest connected bright area
-  const lab = new Int32Array(N).fill(-1), q = new Int32Array(N);
-  let bestId = -1, bestN = 0, id = 0;
-  for (let i = 0; i < N; i++) {
-    if (lab[i] !== -1 || gray[i] <= th) continue;
-    let head = 0, tail = 0, n = 0; q[tail++] = i; lab[i] = id;
-    while (head < tail) { const p = q[head++]; n++; const x = p % W, y = (p - x) / W;
-      if (x > 0 && lab[p - 1] === -1 && gray[p - 1] > th) { lab[p - 1] = id; q[tail++] = p - 1; }
-      if (x < W - 1 && lab[p + 1] === -1 && gray[p + 1] > th) { lab[p + 1] = id; q[tail++] = p + 1; }
-      if (y > 0 && lab[p - W] === -1 && gray[p - W] > th) { lab[p - W] = id; q[tail++] = p - W; }
-      if (y < H - 1 && lab[p + W] === -1 && gray[p + W] > th) { lab[p + W] = id; q[tail++] = p + W; } }
-    if (n > bestN) { bestN = n; bestId = id; } id++;
-  }
-  const inset = () => { const mx = work.width * 0.08, my = work.height * 0.08; return [{ x: mx, y: my }, { x: work.width - mx, y: my }, { x: work.width - mx, y: work.height - my }, { x: mx, y: work.height - my }]; };
-  if (bestId < 0 || bestN < N * 0.12 || bestN > N * 0.97) return inset();
-  let tl = [1e9], tr = [-1e9], br = [-1e9], bl = [1e9];
-  for (let i = 0; i < N; i++) { if (lab[i] !== bestId) continue; const x = i % W, y = (i - x) / W;
-    if (x + y < tl[0]) tl = [x + y, x, y]; if (x - y > tr[0]) tr = [x - y, x, y];
-    if (x + y > br[0]) br = [x + y, x, y]; if (x - y < bl[0]) bl = [x - y, x, y]; }
-  return [tl, tr, br, bl].map(p => ({ x: (p[1] + 0.5) / S, y: (p[2] + 0.5) / S }));
-}
-function drawScan() {
-  if (!sv) return;
-  const stage = $('svStage'), cv = $('svCanvas');
-  const r = stage.getBoundingClientRect(), dpr = devicePixelRatio || 1;
-  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
-  const s = Math.min(r.width / sv.w, r.height / sv.h), ox = (r.width - sv.w * s) / 2, oy = (r.height - sv.h * s) / 2;
-  sv.view = { s, ox, oy };
-  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height);
-  g.drawImage(sv.work, ox, oy, sv.w * s, sv.h * s);
-  const P = sv.pts.map(p => [ox + p.x * s, oy + p.y * s]);
-  g.fillStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.rect(0, 0, r.width, r.height);
-  g.moveTo(...P[0]); for (const p of [P[3], P[2], P[1]]) g.lineTo(...p); g.closePath(); g.fill('evenodd');
-  g.strokeStyle = '#A472FF'; g.lineWidth = 3; g.beginPath(); g.moveTo(...P[0]); for (const p of P.slice(1)) g.lineTo(...p); g.closePath(); g.stroke();
-  $$('.sv-h').forEach((h, i) => { h.style.left = P[i][0] + 'px'; h.style.top = P[i][1] + 'px'; });
-}
-window.addEventListener('resize', () => { if ($('scanView').open) drawScan(); });
-$$('.sv-h').forEach(h => {
-  const i = +h.dataset.i;
-  h.addEventListener('pointerdown', e => { e.preventDefault(); h.setPointerCapture(e.pointerId); h.dragging = true; });
-  h.addEventListener('pointermove', e => {
-    if (!h.dragging || !sv || !sv.view) return;
-    const r = $('svStage').getBoundingClientRect(), v = sv.view;
-    sv.pts[i] = { x: Math.max(0, Math.min(sv.w, (e.clientX - r.left - v.ox) / v.s)), y: Math.max(0, Math.min(sv.h, (e.clientY - r.top - v.oy) / v.s)) };
-    drawScan();
-  });
-  const up = () => { h.dragging = false; };
-  h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
-});
-// Straighten: the homography that maps the output rectangle onto the 4 corners, sampled bilinearly
-function homography(src, W, H) {
-  const dst = [[0, 0], [W, 0], [W, H], [0, H]], A = [], b = [];
-  for (let k = 0; k < 4; k++) { const [x, y] = dst[k], { x: u, y: v } = src[k];
-    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
-    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v); }
-  for (let c = 0; c < 8; c++) { // Gaussian elimination
-    let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
-    [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
-    for (let r = 0; r < 8; r++) { if (r === c) continue; const f = A[r][c] / A[c][c]; for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; } }
-  return b.map((v, i) => v / A[i][i]);
-}
-function straighten(bw) {
-  const [tl, tr, br, bl] = sv.pts, d = (a, c) => Math.hypot(a.x - c.x, a.y - c.y);
-  let W = Math.max(d(tl, tr), d(bl, br)), H = Math.max(d(tl, bl), d(tr, br));
-  const k = Math.min(1, 2400 / Math.max(W, H)); W = Math.max(16, Math.round(W * k)); H = Math.max(16, Math.round(H * k));
-  const h = homography(sv.pts, W, H);
-  const src = sv.work.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sv.w, sv.h).data, sw = sv.w, sh = sv.h;
-  const out = new ImageData(W, H), o = out.data;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const z = h[6] * x + h[7] * y + 1, u = (h[0] * x + h[1] * y + h[2]) / z, v = (h[3] * x + h[4] * y + h[5]) / z;
-    const x0 = Math.max(0, Math.min(sw - 2, Math.floor(u))), y0 = Math.max(0, Math.min(sh - 2, Math.floor(v))), fx = Math.min(1, Math.max(0, u - x0)), fy = Math.min(1, Math.max(0, v - y0));
-    const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4, j = (y * W + x) * 4;
-    for (let c = 0; c < 3; c++) o[j + c] = (src[i00 + c] * (1 - fx) + src[i10 + c] * fx) * (1 - fy) + (src[i01 + c] * (1 - fx) + src[i11 + c] * fx) * fy;
-    o[j + 3] = 255;
-  }
-  // Clean up: paper to white, ink to black (levels from the page's own brightness)
-  // levels per channel too, so a cream or bluish page (lamp light, shadow) turns white, not tinted
-  const n = W * H, hists = [0, 1, 2, 3].map(() => new Array(256).fill(0));
-  for (let i = 0; i < n; i++) { const j = i * 4; hists[0][o[j]]++; hists[1][o[j + 1]]++; hists[2][o[j + 2]]++; hists[3][(o[j] * 77 + o[j + 1] * 150 + o[j + 2] * 29) >> 8]++; }
-  const pct = (h, p) => { let a = 0; for (let i = 0; i < 256; i++) { a += h[i]; if (a >= n * p) return i; } return 255; };
-  const lv = hists.map(h => { const lo = pct(h, 0.02), hi = Math.max(lo + 30, pct(h, 0.88)); return [lo, 255 / (hi - lo)]; });
-  for (let i = 0; i < n; i++) {
-    const j = i * 4;
-    if (bw) { const gv = (o[j] * 77 + o[j + 1] * 150 + o[j + 2] * 29) >> 8; let t = (gv - lv[3][0]) * lv[3][1] / 255; t = t < 0 ? 0 : t > 1 ? 1 : t; t = t * t * (3 - 2 * t); o[j] = o[j + 1] = o[j + 2] = t * 255; }
-    else for (let c = 0; c < 3; c++) o[j + c] = Math.max(0, Math.min(255, (o[j + c] - lv[c][0]) * lv[c][1]));
-  }
-  const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(out, 0, 0);
-  return c;
-}
-let svOutUrl = null;
-$('svLook').addEventListener('click', () => {
-  if (!sv) return;
-  if (!$('svPreview').hidden) { $('svPreview').hidden = true; $('svStage').hidden = false; $('svLook').textContent = 'Preview'; requestAnimationFrame(drawScan); return; }
-  straighten($('svBw').checked).toBlob(b => { if (svOutUrl) URL.revokeObjectURL(svOutUrl); svOutUrl = URL.createObjectURL(b); $('svOut').src = svOutUrl; }, 'image/jpeg', 0.9);
-  $('svPreview').hidden = false; $('svStage').hidden = true; $('svLook').textContent = 'Corners';
-});
-$('svBw').addEventListener('change', () => { if (!$('svPreview').hidden) { $('svPreview').hidden = true; $('svLook').click(); } });
-$('svSend').addEventListener('click', () => {
-  if (!sv) return;
-  if (!bulkOpen()) { shareNote('Sending to the laptop needs the direct link: be on the same Wi-Fi as the laptop.', 'bad'); }
-  const canvas = straighten($('svBw').checked);
-  canvas.toBlob(b => {
-    const d = new Date(), p = n => String(n).padStart(2, '0');
-    const name = `Scan ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}.jpg`;
-    queueFile(new File([b], name, { type: 'image/jpeg' }));
-    closeScan();
-    setMode('share', 0);
-  }, 'image/jpeg', 0.9);
-});
-function closeScan() { const d = $('scanView'); if (d.open) d.close(); sv = null; if (svOutUrl) { URL.revokeObjectURL(svOutUrl); svOutUrl = null; } }
-$('svClose').addEventListener('click', closeScan);
-$('svRetake').addEventListener('click', () => { closeScan(); $('scanInput').click(); });
 
 // ================= touchpad =================
 const pad = $('pad'), glow = $('glow');
