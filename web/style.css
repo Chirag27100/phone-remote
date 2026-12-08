@@ -771,3 +771,9 @@ dialog.sheet { border-radius:var(--r-xl) var(--r-xl) 0 0; }
 
 /* Send under the touchpad: quick double taps (Send, then Enter) with no zoom or delay */
 .typer .btn { touch-action:manipulation; }
+/* The note after typing ("Typed into Chrome") floats above the box as a small pill, so the
+   Send button never moves between the two taps of a double tap */
+.typer { position:relative; }
+.typer .msg { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(100% + 8px); margin:0; z-index:3; max-width:calc(100% - 24px);
+  padding:6px 12px; border-radius:999px; background:var(--surface); box-shadow:inset 0 0 0 1px var(--line), 0 6px 18px rgba(0,0,0,.25);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; }

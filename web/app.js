@@ -1961,13 +1961,13 @@ $$('[data-k]').forEach(b => {
 
 // ================= typing (paused feature: unchanged behaviour) =================
 let txtTimer = null, txtId = null, txtSentAt = 0;
-function note(text, cls) { const n = $('txtNote'); n.textContent = text; n.className = 'msg' + (cls ? ' ' + cls : ''); }
+function note(text, cls) { const n = $('txtNote'); n.textContent = text; n.className = 'msg' + (cls ? ' ' + cls : ''); clearTimeout(note.t); if (cls) note.t = setTimeout(() => { if (n.textContent === text) n.textContent = ''; }, 3500); } // the pill fades after a moment
 function sendText() {
   const v = $('txt').value;
   // A second tap on Send right after sending (the box is empty now) presses Enter on the laptop,
   // so the message goes out in a chat, a search box, a form...
   if (!v) {
-    if (Date.now() - txtSentAt < 600 && (isDirect() || (relayUp && agentOnline))) {
+    if (Date.now() - txtSentAt < 800 && (isDirect() || (relayUp && agentOnline))) {
       txtSentAt = 0;
       send({ t: 'k', k: 'enter' });
       note('Typed, then pressed Enter', 'ok');
@@ -1990,6 +1990,11 @@ onTyped = (id, win) => {
   note(win ? `Typed into ${win}` : 'Typed on the laptop', 'ok');
 };
 $('txtForm').addEventListener('submit', e => { e.preventDefault(); sendText(); });
+// Keep the keyboard up when Send is tapped: if the text box lost focus, the phone's keyboard would
+// close, everything would jump, and the second tap of a double tap (Send, then Enter) would miss.
+for (const ev of ['pointerdown', 'mousedown']) $('txtForm').querySelector('.btn').addEventListener(ev, e => {
+  if (document.activeElement === $('txt')) e.preventDefault();
+});
 document.addEventListener('gesturestart', e => e.preventDefault());
 // ================= notifications on this device =================
 // Shown when something you sent is done on the laptop ("Copied to the laptop", "3 photos saved").
