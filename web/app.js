@@ -1764,48 +1764,6 @@ function closeScan() { const d = $('scanView'); if (d.open) d.close(); sv = null
 $('svClose').addEventListener('click', closeScan);
 $('svRetake').addEventListener('click', () => { closeScan(); $('scanInput').click(); });
 
-// ================= air mouse: the phone's motion moves the cursor =================
-// Hold a finger on the touchpad and point: turning the phone left/right moves the cursor
-// sideways (rotation around the vertical, whichever way the phone is held), tilting it
-// up/down moves it up and down. Lift the finger and the cursor stays put; tap to click.
-let airOn = false, airHold = false, airUp = [0, 0, 1], airSeen = false;
-function airMotion(e) {
-  const g = e.accelerationIncludingGravity;
-  if (g && g.x != null) { const n = Math.hypot(g.x, g.y, g.z) || 1; airUp = [g.x / n, g.y / n, g.z / n]; }
-  const r = e.rotationRate;
-  if (!r || r.alpha == null) return;
-  airSeen = true;
-  if (!airHold) return;
-  let dt = e.interval || 16; dt = dt > 1 ? dt / 1000 : dt; dt = Math.min(0.05, dt); // ms (Chrome) or s (Safari)
-  const wx = r.beta || 0, wy = r.gamma || 0, wz = r.alpha || 0; // degrees per second around x, y, z
-  let yaw = wx * airUp[0] + wy * airUp[1] + wz * airUp[2], pitch = wx;
-  const dead = v => Math.abs(v) < 1.5 ? 0 : v - Math.sign(v) * 1.5; // ignore the hand's tremor
-  yaw = dead(yaw); pitch = dead(pitch);
-  const k = 16 * parseFloat(sens.value); // pixels per degree
-  accX += yaw * dt * k; accY += -pitch * dt * k; // turning the phone right moves the cursor right (checked on a real phone)
-  schedule();
-}
-function padNote(text) { const l = $('lat'); l.hidden = false; l.textContent = text; setTimeout(() => renderLat(), 4000); }
-async function setAir(on) {
-  if (on) {
-    if (typeof DeviceMotionEvent === 'undefined') { padNote('This device has no motion sensor'); return; }
-    if (typeof DeviceMotionEvent.requestPermission === 'function') { // iPhone asks once
-      try { if (await DeviceMotionEvent.requestPermission() !== 'granted') { padNote('Motion access was not allowed'); return; } }
-      catch (e) { padNote('Motion access was not allowed'); return; }
-    }
-    airSeen = false;
-    window.addEventListener('devicemotion', airMotion);
-    setTimeout(() => { if (airOn && !airSeen) { setAir(false); padNote('No gyroscope found on this device'); } }, 1500);
-  } else window.removeEventListener('devicemotion', airMotion);
-  airOn = on; airHold = false;
-  $('airBtn').setAttribute('aria-pressed', on);
-  $('pad').querySelector('.hint').textContent = on ? 'Air mouse: hold a finger here and point the phone · tap to click'
-    : (previewOn ? 'Tap the picture to put the cursor there · tap twice to click there' : 'Tap to click · two fingers to scroll or right-click');
-  if (on) $('pad').classList.remove('used');
-}
-$('airBtn').addEventListener('click', e => { e.stopPropagation(); setAir(!airOn); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) airHold = false; });
-
 // ================= touchpad =================
 const pad = $('pad'), glow = $('glow');
 const pointers = new Map();
@@ -1883,19 +1841,12 @@ pad.addEventListener('pointerdown', e => {
   lastT = e.timeStamp; vel = 0;
   moveGlow(e);
   pad.classList.add('active', 'used');
-  if (airOn && pointers.size === 1) airHold = true; // air mouse: point while the finger is down
   keepAwake();
 });
 pad.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) return;
   e.preventDefault();
   moveGlow(e);
-  if (pointers.size === 1 && airOn) { // air mouse: the finger only holds; the phone's movement moves the cursor
-    moved += Math.abs(e.clientX - last.x) + Math.abs(e.clientY - last.y);
-    last = { x: e.clientX, y: e.clientY };
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    return;
-  }
   if (pointers.size === 1) {
     // Use every touch sample since the last event, not just the latest one
     const samples = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
@@ -1936,7 +1887,6 @@ function previewPoint(cx, cy) {
 function pointerEnd(e) {
   if (!pointers.delete(e.pointerId)) return;
   if (pointers.size === 0) {
-    airHold = false;
     pad.classList.remove('active');
     if (performance.now() - startT < 250 && moved < 12) {
       flush();
