@@ -190,7 +190,7 @@
     background:var(--surface); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line); -webkit-user-select:text; user-select:text; }
   .apps-head .iconbtn.spin .ic { animation:spin .6s linear; }
   @keyframes spin { to { transform:rotate(360deg); } }
-  .apps-list { min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y;
+  .apps-list { min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y; grid-auto-rows:max-content; /* cards keep their full height, the list scrolls */
     display:grid; align-content:start; gap:10px; padding-bottom:4px; }
   .app { background:var(--surface); border-radius:var(--r-md); box-shadow:inset 0 0 0 1px var(--line); overflow:hidden; }
   .win { display:flex; align-items:center; gap:12px; width:100%; min-height:60px; padding:10px 14px; border:0; background:none;
