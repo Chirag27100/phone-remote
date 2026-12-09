@@ -297,6 +297,16 @@
           <button role="radio" data-pad="x360">Xbox 360</button>
         </div>
         <p id="padTypeNote"></p>
+        <div class="seg" id="steerSeg" role="radiogroup" aria-label="Steering">
+          <button role="radio" data-steer="sticks">Sticks</button>
+          <button role="radio" data-steer="tilt">Tilt to steer</button>
+        </div>
+        <div class="seg" id="tiltRangeSeg" role="radiogroup" aria-label="How far to tilt" hidden>
+          <button role="radio" data-range="gentle">Gentle</button>
+          <button role="radio" data-range="normal">Normal</button>
+          <button role="radio" data-range="sharp">Sharp</button>
+        </div>
+        <p id="steerNote"></p>
         <div class="game-status" id="gpStatus" role="status">Checking the laptop…</div>
         <button class="btn primary big" id="gpStart">Start controller</button>
         <p class="game-tip">Hold your phone sideways. Drag anywhere on the left half to move and on the right half to aim.</p>
@@ -325,6 +335,7 @@
   <div class="gp-bottom">
     <button class="gp-b tiny" data-gp-exit aria-label="Close controller"><svg class="ic"><use href="#i-close"/></svg></button>
     <button class="gp-b ps" data-b="ps" aria-label="PS button">PS</button>
+    <button class="gp-b tilt" id="gpTilt" aria-pressed="false" aria-label="Tilt to steer"><span>Tilt</span><i class="tilt-bar"><i class="tilt-dot" id="gpTiltDot"></i></i></button>
     <span class="gp-lat" id="gpLat"></span>
   </div>
 

@@ -1363,6 +1363,7 @@ function gpOpenView() {
   try { const p = screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'); p && p.catch(() => {}); } catch (e) {}
   clearInterval(gpTimer);
   gpTimer = setInterval(() => { gpSend(); }, 33); // steady stream: lost packets don't matter, silence = let go
+  setTilt(steerMode() === 'tilt');
   renderGp();
 }
 function gpNeutral() {
@@ -1372,6 +1373,7 @@ function gpNeutral() {
   gpPresses.clear();
 }
 function gpCloseView() {
+  setTilt(false);
   gpNeutral(); gpSend();
   clearInterval(gpTimer); gpTimer = null;
   gp.hidden = true; gpOpen = false;
@@ -1436,6 +1438,7 @@ const zoneOf = id => gpZones.find(z => z.pid === id);
 function inputStart(id, el, x, y) {
   if (!el) return;
   if (el.closest('[data-gp-exit]')) { gpCloseView(); return; }
+  if (el.closest('#gpTilt')) { setTilt(!tiltOn, true); return; }
   const btn = el.closest('#gamepad [data-b]');
   if (btn) { btnDown(id, btn); return; }
   const zel = el.closest('.gp-zone');
@@ -1484,6 +1487,71 @@ gp.addEventListener('pointerdown', e => {
 gp.addEventListener('pointermove', e => { if (viaPointer(e)) inputMove('p' + e.pointerId, e.clientX, e.clientY); });
 gp.addEventListener('pointerup', e => { if (viaPointer(e)) inputEnd('p' + e.pointerId); });
 gp.addEventListener('pointercancel', e => { if (viaPointer(e)) inputEnd('p' + e.pointerId); });
+
+// ---- Tilt to steer: hold the phone sideways like a steering wheel; turning it moves the left
+// stick left and right (for driving). Wherever the phone is when tilt starts is straight ahead.
+// Touching the left stick takes over from tilt while the finger is down. Only the angle around the
+// screen matters, so it works the same in either landscape direction and on iPhone and Android.
+const TILT_RANGE = { gentle: 45, normal: 30, sharp: 20 }; // degrees of turn for a full lock
+const steerMode = () => store.get('steer') === 'tilt' ? 'tilt' : 'sticks';
+const tiltRange = () => TILT_RANGE[store.get('tiltRange')] || TILT_RANGE.normal;
+let tiltOn = false, tiltZero = null, tiltVal = 0, tiltListening = false;
+// Steering from the gravity direction on the screen: -1 (full left) .. 1 (full right)
+function tiltSteer(gx, gy, zero, range) {
+  let d = Math.atan2(gx, gy) - zero;
+  d = Math.atan2(Math.sin(d), Math.cos(d));         // -180..180
+  let s = -d * 180 / Math.PI;                       // turning the phone clockwise is right
+  const dead = 1.5;                                 // a steady hand isn't a turn
+  s = Math.abs(s) < dead ? 0 : (s - Math.sign(s) * dead) / (range - dead);
+  return Math.max(-1, Math.min(1, s));
+}
+function onTiltMotion(e) {
+  const g = e.accelerationIncludingGravity;
+  if (!g || g.x == null || g.y == null || Math.hypot(g.x, g.y) < 2.5) return; // lying flat: no wheel angle
+  if (tiltZero == null) tiltZero = Math.atan2(g.x, g.y);
+  tiltVal += (tiltSteer(g.x, g.y, tiltZero, tiltRange()) - tiltVal) * 0.45; // smooth out hand shake
+  if (Math.abs(tiltVal) < 0.004) tiltVal = 0;
+  if (tiltOn && gpZones[0].pid == null) gs.lx = tiltVal;
+  $('gpTiltDot').style.transform = `translateX(${(tiltVal * 17).toFixed(1)}px)`;
+}
+async function tiltAllowed() { // iPhone asks once; Android needs nothing
+  const DM = window.DeviceMotionEvent;
+  if (!DM) return false;
+  if (typeof DM.requestPermission !== 'function') return true;
+  try { return (await DM.requestPermission()) === 'granted'; } catch (e) { return false; }
+}
+async function setTilt(on, fromButton = false) {
+  const refused = on && !(await tiltAllowed());
+  if (refused) {
+    on = false;
+    if (fromButton) { $('gpTilt').classList.add('nope'); setTimeout(() => $('gpTilt').classList.remove('nope'), 600); }
+  }
+  tiltOn = on; tiltZero = null; tiltVal = 0;
+  if (on && !tiltListening) { addEventListener('devicemotion', onTiltMotion); tiltListening = true; }
+  if (!on && tiltListening) { removeEventListener('devicemotion', onTiltMotion); tiltListening = false; }
+  if (!on && gpZones[0].pid == null) gs.lx = 0;
+  $('gpTilt').setAttribute('aria-pressed', String(on));
+  if (fromButton && !refused) { store.set('steer', on ? 'tilt' : 'sticks'); renderSteer(); }
+  if (refused) $('steerNote').textContent = 'Tilt needs motion access. Close the controller, choose Tilt to steer and tap Allow (on iPhone: Settings → Safari → Motion & Orientation Access).';
+}
+// Turning the phone to the other landscape side: straight ahead is wherever it is now
+const tiltRecentre = () => { tiltZero = null; };
+if (screen.orientation) screen.orientation.addEventListener('change', tiltRecentre); else addEventListener('orientationchange', tiltRecentre);
+function renderSteer() {
+  const m = steerMode(), r = store.get('tiltRange') in TILT_RANGE ? store.get('tiltRange') : 'normal';
+  $$('#steerSeg button').forEach(b => b.setAttribute('aria-checked', b.dataset.steer === m));
+  $$('#tiltRangeSeg button').forEach(b => b.setAttribute('aria-checked', b.dataset.range === r));
+  $('tiltRangeSeg').hidden = m !== 'tilt';
+  $('steerNote').textContent = m === 'tilt'
+    ? 'Hold the phone sideways like a wheel and turn it to steer. Straight ahead is how you hold it when the controller opens; tap Tilt twice to re-centre. Gentle needs a bigger turn, Sharp a small one.'
+    : 'Steer with the left stick. Choose Tilt to steer for driving games.';
+}
+$$('#steerSeg button').forEach(b => b.addEventListener('click', async () => {
+  if (b.dataset.steer === 'tilt' && !(await tiltAllowed())) { renderSteer(); $('steerNote').textContent = 'Motion access was refused. On iPhone: Settings → Safari → Motion & Orientation Access, then try again.'; return; }
+  store.set('steer', b.dataset.steer); renderSteer();
+}));
+$$('#tiltRangeSeg button').forEach(b => b.addEventListener('click', () => { store.set('tiltRange', b.dataset.range); renderSteer(); }));
+renderSteer();
 
 // ================= shortcuts: apps and sites, one tap to open =================
 // Kept on this phone. An app opens through the Start menu; a site switches to its tab if it's open,
