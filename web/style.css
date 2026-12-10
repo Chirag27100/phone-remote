@@ -350,6 +350,20 @@
     font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; }
   .prev-btn .ic { width:16px; height:16px; }
   .prev-btn[aria-pressed="true"] { background:var(--accent); color:var(--accent-ink); box-shadow:none; }
+  #pad.previewing #prevBtn { padding:0 9px; } /* just the eye while previewing: room for zoom and the screen picker */
+  #pad.previewing #prevBtn span { display:none; }
+  #pad.many-mons .lat { display:none; }
+  #monBtn span { max-width:96px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mon-menu { position:absolute; top:40px; left:0; min-width:220px; max-width:calc(100vw - 48px); padding:6px; border-radius:18px;
+    background:var(--surface); box-shadow:0 10px 30px rgba(0,0,0,.25), inset 0 0 0 1px var(--line); display:grid; gap:2px; }
+  .mon-menu button { display:flex; align-items:center; gap:10px; width:100%; min-height:48px; padding:8px 12px; border:0; border-radius:12px;
+    background:none; color:var(--ink); text-align:left; cursor:pointer; }
+  .mon-menu button:active { background:var(--raised); }
+  .mon-menu .row-text { flex:1; min-width:0; }
+  .mon-menu b { display:block; font-size:14.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mon-menu small { display:block; font-size:12.5px; color:var(--muted); }
+  .mon-menu .ic { width:18px; height:18px; color:var(--accent); visibility:hidden; }
+  .mon-menu [aria-checked="true"] .ic { visibility:visible; }
 
   /* ================= game mode ================= */
   .m-game { place-items:center; }

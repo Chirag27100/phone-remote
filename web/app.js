@@ -1245,6 +1245,8 @@ function setPreview(on, quiet) {
   previewOn = on;
   $('prevBtn').setAttribute('aria-pressed', on);
   $('zoomBtn').hidden = !on;
+  if (!on) { mons = []; showMonMenu(false); }
+  renderMon();
   $('pad').classList.toggle('previewing', on);
   $('pad').querySelector('.hint').textContent = on ? 'Tap the picture to put the cursor there · tap twice to click there'
     : 'Tap to click · two fingers to scroll or right-click';
@@ -1257,7 +1259,8 @@ function requestShot() {
   if (!previewOn || shotPending || document.hidden || !bulkOpen()) return;
   shotPending = true;
   const w = Math.round(Math.min(1280, Math.max(320, $('pad').clientWidth * (devicePixelRatio || 1))));
-  bc.send(JSON.stringify({ t: 'shot', w, z: shotZoom, fresh: !shotUrl })); // fresh: nothing shown yet, so send a frame even if unchanged
+  const mon = shotMon ? mons.findIndex(x => x.name === shotMon) : -1; // -1: the screen the cursor is on
+  bc.send(JSON.stringify({ t: 'shot', w, z: shotZoom, m: mon, fresh: !shotUrl })); // fresh: nothing shown yet, so send a frame even if unchanged
   clearTimeout(shotGuard);
   shotGuard = setTimeout(() => { shotPending = false; requestShot(); }, 3000); // never get stuck waiting
 }
@@ -1276,6 +1279,38 @@ $('zoomBtn').addEventListener('click', e => {
   clearTimeout(shotTimer); shotPending = false; requestShot();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && previewOn) requestShot(); });
+// Laptops with a second monitor: pick which screen the preview shows (or follow the cursor).
+// Remembered by name, so it still finds the monitor after it's unplugged and plugged back in.
+let mons = [], shotMon = store.get('mon') || '';
+const monShort = n => n === 'Laptop screen' ? 'Laptop' : n;
+function renderMon() {
+  const many = previewOn && mons.length > 1;
+  $('monBtn').hidden = !many;
+  $('pad').classList.toggle('many-mons', many); // the speed readout makes room for the picker
+  if (!many) { showMonMenu(false); return; }
+  const cur = mons.some(x => x.name === shotMon) ? shotMon : '';
+  $('monBtn').lastChild.textContent = cur ? monShort(cur) : 'Auto';
+  $('monBtn').setAttribute('aria-pressed', !!cur);
+  $('monMenu').innerHTML = [{ name: '', label: 'Follow the cursor', sub: 'Shows the screen the cursor is on' },
+    ...mons.map(x => ({ name: x.name, label: x.name, sub: x.main ? 'Main screen' : '' }))]
+    .map(o => `<button type="button" role="menuitemradio" aria-checked="${o.name === cur}" data-mon="${esc(o.name)}">
+      <span class="row-text"><b>${esc(o.label)}</b>${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</span>
+      <svg class="ic"><use href="#i-check"/></svg></button>`).join('');
+}
+function showMonMenu(on) {
+  $('monMenu').hidden = !on;
+  $('monBtn').setAttribute('aria-expanded', on);
+}
+$('monBtn').addEventListener('click', e => { e.stopPropagation(); showMonMenu($('monMenu').hidden); });
+$('monMenu').addEventListener('click', e => {
+  e.stopPropagation();
+  const b = e.target.closest('[data-mon]'); if (!b) return;
+  shotMon = b.dataset.mon; store.set('mon', shotMon);
+  showMonMenu(false); renderMon();
+  if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = null; } // ask for a frame of the new screen now
+  clearTimeout(shotTimer); shotPending = false; requestShot();
+});
+document.addEventListener('pointerdown', e => { if (!$('monMenu').hidden && !e.target.closest('#monMenu, #monBtn')) showMonMenu(false); }, true);
 
 onBulk = data => {
   if (data === null) { // bulk lane opened or closed
@@ -1297,6 +1332,7 @@ onBulk = data => {
   if (m.t === 'gs' || m.t === 'ge' || m.t === 'gerr') { onDlMsg(m); return; }
   if (m.t === 'fd' && xferWait && m.id === xferWait.id) xferWait.res(m);
   else if (m.t === 'ferr' && xferWait && m.id === xferWait.id) xferWait.rej(new Error(m.err));
+  else if (m.t === 'mons') { mons = Array.isArray(m.list) ? m.list.filter(x => x && typeof x.name === 'string') : []; renderMon(); }
   else if (m.t === 'shotError') { shotPending = false; clearTimeout(shotTimer); shotTimer = setTimeout(requestShot, 1000); }
   else if (m.t === 'same') { // screen unchanged: keep the picture, ask again shortly
     shotPending = false; clearTimeout(shotGuard); clearTimeout(shotTimer); shotTimer = setTimeout(requestShot, 250);

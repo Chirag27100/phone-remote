@@ -1,6 +1,7 @@
 """
-Screen preview for the remote: a small JPEG of the monitor the cursor is on,
-with a ring drawn where the cursor is. Only made when the phone asks for a
+Screen preview for the remote: a small JPEG of the monitor the cursor is on
+(or the one the phone picked, with more than one screen), with a ring drawn
+where the cursor is. Only made when the phone asks for a
 frame (it asks again after each one arrives), so nothing runs while nobody
 is looking. Blocking: call from a worker thread.
 
@@ -35,9 +36,109 @@ class MONITORINFO(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
 
 
+class MONITORINFOEX(ctypes.Structure):
+    _fields_ = MONITORINFO._fields_ + [("szDevice", wintypes.WCHAR * 32)]
+
+
 user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
 user32.MonitorFromPoint.restype = wintypes.HMONITOR
-user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+_MONENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+user32.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.c_void_p, _MONENUMPROC, wintypes.LPARAM]
+
+
+# -- monitor names ("Laptop screen", "LG ULTRAGEAR") from Windows' display configuration
+class _LUID(ctypes.Structure):
+    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+
+class _PATH_SOURCE(ctypes.Structure):
+    _fields_ = [("adapterId", _LUID), ("id", ctypes.c_uint32), ("modeInfoIdx", ctypes.c_uint32), ("statusFlags", ctypes.c_uint32)]
+
+
+class _PATH_TARGET(ctypes.Structure):
+    _fields_ = [("adapterId", _LUID), ("id", ctypes.c_uint32), ("modeInfoIdx", ctypes.c_uint32),
+                ("outputTechnology", ctypes.c_uint32), ("rotation", ctypes.c_uint32), ("scaling", ctypes.c_uint32),
+                ("refreshNum", ctypes.c_uint32), ("refreshDen", ctypes.c_uint32), ("scanLineOrdering", ctypes.c_uint32),
+                ("targetAvailable", wintypes.BOOL), ("statusFlags", ctypes.c_uint32)]
+
+
+class _PATH_INFO(ctypes.Structure):
+    _fields_ = [("sourceInfo", _PATH_SOURCE), ("targetInfo", _PATH_TARGET), ("flags", ctypes.c_uint32)]
+
+
+class _MODE_INFO(ctypes.Structure):
+    _fields_ = [("raw", ctypes.c_byte * 64)]
+
+
+class _HEADER(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint32), ("size", ctypes.c_uint32), ("adapterId", _LUID), ("id", ctypes.c_uint32)]
+
+
+class _SOURCE_NAME(ctypes.Structure):
+    _fields_ = [("header", _HEADER), ("viewGdiDeviceName", wintypes.WCHAR * 32)]
+
+
+class _TARGET_NAME(ctypes.Structure):
+    _fields_ = [("header", _HEADER), ("flags", ctypes.c_uint32), ("outputTechnology", ctypes.c_uint32),
+                ("edidManufactureId", ctypes.c_uint16), ("edidProductCodeId", ctypes.c_uint16),
+                ("connectorInstance", ctypes.c_uint32), ("monitorFriendlyDeviceName", wintypes.WCHAR * 64),
+                ("monitorDevicePath", wintypes.WCHAR * 128)]
+
+
+_BUILT_IN = (0x80000000, 11, 13)  # internal, embedded DisplayPort, embedded UDI: the laptop's own panel
+
+
+def _names() -> dict:
+    """GDI device name (\\\\.\\DISPLAY1) -> (friendly name, built in?). Empty if Windows won't say."""
+    out = {}
+    try:
+        n_path, n_mode = ctypes.c_uint32(), ctypes.c_uint32()
+        if user32.GetDisplayConfigBufferSizes(2, ctypes.byref(n_path), ctypes.byref(n_mode)):  # active paths only
+            return out
+        paths, modes = (_PATH_INFO * n_path.value)(), (_MODE_INFO * n_mode.value)()
+        if user32.QueryDisplayConfig(2, ctypes.byref(n_path), paths, ctypes.byref(n_mode), modes, None):
+            return out
+        for p in paths[:n_path.value]:
+            src = _SOURCE_NAME()
+            src.header = _HEADER(1, ctypes.sizeof(_SOURCE_NAME), p.sourceInfo.adapterId, p.sourceInfo.id)
+            tgt = _TARGET_NAME()
+            tgt.header = _HEADER(2, ctypes.sizeof(_TARGET_NAME), p.targetInfo.adapterId, p.targetInfo.id)
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(src)) or user32.DisplayConfigGetDeviceInfo(ctypes.byref(tgt)):
+                continue
+            out.setdefault(src.viewGdiDeviceName, (tgt.monitorFriendlyDeviceName.strip(), tgt.outputTechnology in _BUILT_IN))
+    except Exception:
+        pass
+    return out
+
+
+def monitors() -> list:
+    """Every screen, left to right: {"rect": (l, t, r, b), "name": ..., "main": bool}. Real pixels."""
+    _dpi_aware()
+    found = []
+
+    def cb(hmon, _hdc, _rc, _lp):
+        mi = MONITORINFOEX(cbSize=ctypes.sizeof(MONITORINFOEX))
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            r = mi.rcMonitor
+            found.append({"rect": (r.left, r.top, r.right, r.bottom), "dev": mi.szDevice, "main": bool(mi.dwFlags & 1)})
+        return True
+
+    user32.EnumDisplayMonitors(None, None, _MONENUMPROC(cb), 0)
+    found.sort(key=lambda m: (m["rect"][0], m["rect"][1]))
+    names = _names()
+    for m in found:
+        name, built_in = names.get(m.pop("dev"), ("", False))
+        m["name"] = "Laptop screen" if built_in else (name or "Monitor")
+    seen = {}
+    for m in found:  # two of the same monitor: "DELL U2419H 1", "DELL U2419H 2"
+        seen[m["name"]] = seen.get(m["name"], 0) + 1
+    count = {}
+    for m in found:
+        if seen[m["name"]] > 1:
+            count[m["name"]] = count.get(m["name"], 0) + 1
+            m["name"] += f" {count[m['name']]}"
+    return found
 
 
 class Framer:
@@ -45,23 +146,30 @@ class Framer:
         self.last_sig = None
         self.last_rect = None  # (left, top, width, height) of the last frame, in real screen pixels
 
-    def frame(self, width: int = 720, zoom: float = 1.0):
+    def frame(self, width: int = 720, zoom: float = 1.0, mon: int = -1, mons: list = None):
         """JPEG bytes, or None when nothing changed since the last frame.
         zoom > 1 shows a close-up around the cursor, taken at full resolution
-        (so text gets sharper, not just bigger)."""
+        (so text gets sharper, not just bigger). mon: which screen (an index into
+        monitors()), or -1 for the one the cursor is on."""
         from PIL import Image, ImageDraw, ImageGrab
         _dpi_aware()
         pt = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
-        mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
-        user32.GetMonitorInfoW(user32.MonitorFromPoint(pt, 2), ctypes.byref(mi))  # nearest monitor
-        m = mi.rcMonitor
+        if mons and 0 <= mon < len(mons):
+            m = wintypes.RECT(*mons[mon]["rect"])
+        else:
+            mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+            user32.GetMonitorInfoW(user32.MonitorFromPoint(pt, 2), ctypes.byref(mi))  # nearest monitor
+            m = mi.rcMonitor
         zoom = max(1.0, min(float(zoom), 4.0))
         mw, mh = m.right - m.left, m.bottom - m.top
         w, h = round(mw / zoom), round(mh / zoom)
-        # The close-up follows the cursor but stays inside the monitor
-        left = min(max(pt.x - w // 2, m.left), m.right - w)
-        top = min(max(pt.y - h // 2, m.top), m.bottom - h)
+        # The close-up follows the cursor (or sits in the middle when the cursor is on another screen),
+        # but stays inside the monitor
+        on_it = m.left <= pt.x < m.right and m.top <= pt.y < m.bottom
+        fx, fy = (pt.x, pt.y) if on_it else ((m.left + m.right) // 2, (m.top + m.bottom) // 2)
+        left = min(max(fx - w // 2, m.left), m.right - w)
+        top = min(max(fy - h // 2, m.top), m.bottom - h)
         r = wintypes.RECT(left, top, left + w, top + h)
         self.last_rect = (left, top, w, h)  # what the phone is looking at, for tap-to-point
         img = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom), all_screens=True)
@@ -80,9 +188,10 @@ class Framer:
         if sig == self.last_sig:
             return None
         self.last_sig = sig
-        d = ImageDraw.Draw(img)  # cursor ring, so you can see the pointer on a small screen
-        for rad, col, w in ((11, (0, 0, 0), 5), (11, (255, 255, 255), 3), (3, (47, 107, 255), 3)):
-            d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=col, width=w)
+        if on_it:
+            d = ImageDraw.Draw(img)  # cursor ring, so you can see the pointer on a small screen
+            for rad, col, w in ((11, (0, 0, 0), 5), (11, (255, 255, 255), 3), (3, (47, 107, 255), 3)):
+                d.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=col, width=w)
         img = img.convert("RGB")
         for q in (60, 45, 32, 22):
             out = io.BytesIO()
@@ -113,6 +222,6 @@ class Framer:
         return True
 
 
-def frame(width: int = 720, zoom: float = 1.0) -> bytes:
+def frame(width: int = 720, zoom: float = 1.0, mon: int = -1) -> bytes:
     """One frame, always (no change detection)."""
-    return Framer().frame(width, zoom)
+    return Framer().frame(width, zoom, mon, monitors() if mon >= 0 else None)

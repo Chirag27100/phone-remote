@@ -850,9 +850,20 @@ class Agent:
             if channel.readyState == "open":
                 channel.send(obj if isinstance(obj, bytes) else json.dumps(obj))
 
-        async def shot(width, zoom):
+        screens = {"list": None, "at": 0.0, "sent": None}  # the laptop's screens, re-read every few seconds
+
+        def grab(width, zoom, mon, fresh):
+            if fresh or time.monotonic() - screens["at"] > 3:
+                screens["list"], screens["at"] = screen.monitors(), time.monotonic()
+            return framer.frame(width, zoom, mon, screens["list"])
+
+        async def shot(width, zoom, mon, fresh):
             try:
-                jpeg = await self.loop.run_in_executor(self.screen_pool, framer.frame, width, zoom)
+                jpeg = await self.loop.run_in_executor(self.screen_pool, grab, width, zoom, mon, fresh)
+                names = [{"name": m["name"], "main": m["main"]} for m in screens["list"] or []]
+                if fresh or names != screens["sent"]:  # tell the phone which screens there are, to pick one
+                    screens["sent"] = names
+                    send({"t": "mons", "list": names})
                 send(jpeg if jpeg else {"t": "same"})  # nothing changed: no image to send
             except Exception:
                 log.exception("Screen preview frame failed")
@@ -904,7 +915,7 @@ class Agent:
                 elif t == "shot":
                     if m.get("fresh"):
                         framer.last_sig = None  # the phone shows nothing yet: always send one
-                    asyncio.ensure_future(shot(int(m.get("w", 720)), float(m.get("z", 1))))
+                    asyncio.ensure_future(shot(int(m.get("w", 720)), float(m.get("z", 1)), int(m.get("m", -1)), bool(m.get("fresh"))))
                 elif t == "get":  # the phone wants a laptop file
                     asyncio.ensure_future(send_file(str(m.get("id", ""))[:40], str(m.get("root", "")), str(m.get("path", ""))))
                 elif t == "gx":
