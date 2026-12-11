@@ -11,15 +11,19 @@ Usage:
   pythonw agent.py            run in the background (what auto-start uses)
   python  agent.py --pair     print/open the pairing link
   python  agent.py --new-key  forget all paired phones and make a new link
+  python  agent.py --trust-wifi      only accept remotes while on this Wi-Fi (adds it to the list)
+  python  agent.py --trust-any-wifi  accept remotes on any Wi-Fi again (the default)
 """
 
 import asyncio
 import base64
+import ipaddress
 import json
 import logging
 import os
 import secrets
 import socket
+import subprocess
 import sys
 import time
 import webbrowser
@@ -86,7 +90,9 @@ TASK_NAME = "PhoneRemote"  # the Task Scheduler task that keeps the agent runnin
 SITE_URL = os.environ.get("PHONE_REMOTE_SITE", "https://pocket-remote-cg.netlify.app")
 BROKER_HOST = "broker.emqx.io"
 BROKER_PORT = 8883  # MQTT over TLS
-STUN_URL = "stun:stun.l.google.com:19302"  # helps the direct link find a path
+# Wi-Fi only: no STUN or TURN server, so a direct link can only form between devices that can
+# reach each other's own (local) addresses. The relay only introduces the two devices.
+RELAY_ALLOWED = ("offer", "ping")  # everything else (clicks, keys, files, power) needs the direct link
 MAX_AGE_MS = 120_000  # reject messages older than this (replay protection)
 START_SLACK_MS = 5_000  # phone clocks may be a little behind until the first pong corrects them
 MAX_MSGS_PER_SEC = 400  # relay messages handled per second (the fast lane is separate, and direct)
@@ -164,6 +170,56 @@ def b64u(data: bytes) -> str:
 
 def unb64u(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+# ---- Wi-Fi only ---------------------------------------------------------------
+def is_local_peer(remote: str, local: str) -> bool:
+    """True when the other device is on this laptop's own network: a private IPv4
+    address (192.168.x.x, 10.x.x.x, 172.16-31.x.x), a link-local address, or an IPv6
+    address in the same /64 network as the laptop's end of the link (home Wi-Fi often
+    hands out public-looking IPv6 addresses, which are reachable from the internet)."""
+    try:
+        r = ipaddress.ip_address(remote.split("%")[0])
+    except ValueError:
+        return False
+    if r.is_loopback or r.is_link_local:
+        return True
+    if r.version == 4:
+        return r.is_private and not r.is_unspecified
+    try:
+        loc = ipaddress.ip_address(local.split("%")[0])
+    except ValueError:
+        return False
+    if r.is_private:  # unique local (fd00::/8)
+        return True
+    return loc.version == 6 and ipaddress.ip_network(f"{loc}/64", strict=False) == ipaddress.ip_network(f"{r}/64", strict=False)
+
+
+def current_wifi():
+    """Name (SSID) of the Wi-Fi the laptop is on, or None (not on Wi-Fi, or unknown)."""
+    try:
+        out = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, text=True,
+                             timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    connected = False
+    for line in out.splitlines():
+        k, _, v = line.partition(":")
+        k, v = k.strip().lower(), v.strip()
+        if k == "state":
+            connected = v.lower() == "connected"
+        elif k == "ssid" and connected and v:
+            return v
+    return None
+
+
+def trusted_wifi() -> list:
+    """Wi-Fi names this laptop accepts remotes on; empty = any Wi-Fi (the default)."""
+    try:
+        w = json.loads(CONFIG_FILE.read_text()).get("wifi", [])
+        return [str(x) for x in w] if isinstance(w, list) else []
+    except (OSError, ValueError):
+        return []
 
 
 # ---- config -----------------------------------------------------------------
@@ -309,8 +365,10 @@ class Agent:
         self.win_watcher = winapps.WindowWatcher(lambda: self.loop.call_soon_threadsafe(self.kick, "apps"))
         self.media_watcher = media.MediaWatcher(lambda: self.loop.call_soon_threadsafe(self.kick, "np"))
         self.gamepad = Gamepad(log)
-        # Screenshots switch their thread to real-pixel (DPI-aware) mode, so they get their own
+        # Screen preview frames are made in a separate process (screen.Worker); this one
+        # thread just waits for it, so touches and clicks never wait behind a screenshot
         self.screen_pool = ThreadPoolExecutor(1, thread_name_prefix="screen")
+        self.screens = screen.Worker(log)
         self.fan_pool = ThreadPoolExecutor(1, thread_name_prefix="fan")  # one fan change at a time
 
         self.client = mqtt.Client(
@@ -392,12 +450,15 @@ class Agent:
         msg = self.open(message.payload)
         if msg is None:
             return
-        if msg.get("t") == "offer":
+        t = msg.get("t")
+        if t == "offer":
             fut = asyncio.run_coroutine_threadsafe(self.answer(msg), self.loop)
             fut.add_done_callback(
                 lambda f: f.exception() and log.error("Direct link setup failed", exc_info=f.exception()))
-        else:
+        elif t in RELAY_ALLOWED:
             self.loop.call_soon_threadsafe(self.dispatch, msg, None)
+        else:  # Wi-Fi only: the relay never carries a click, key, file or power command
+            self.reject(f"'{t}' came through the internet relay (only allowed on the Wi-Fi link)")
 
     # -- commands, from the relay (reply=None) or a direct link (reply=channel)
     def dispatch(self, msg: dict, channel):
@@ -816,7 +877,7 @@ class Agent:
 
     def bulk_lane(self, channel):
         rx = share.Receiver(log)
-        framer = screen.Framer()  # remembers the last preview frame, to skip unchanged ones
+        sk = f"{id(channel):x}"  # this phone's preview state in the screen process
         stop_get = set()  # downloads the phone cancelled
 
         async def send_file(fid, root, rel):
@@ -850,21 +911,16 @@ class Agent:
             if channel.readyState == "open":
                 channel.send(obj if isinstance(obj, bytes) else json.dumps(obj))
 
-        screens = {"list": None, "at": 0.0, "sent": None}  # the laptop's screens, re-read every few seconds
+        screens = {"sent": None}  # the screen list the phone was last told about
 
-        def grab(width, zoom, mon, fresh):
-            if fresh or time.monotonic() - screens["at"] > 3:
-                screens["list"], screens["at"] = screen.monitors(), time.monotonic()
-            return framer.frame(width, zoom, mon, screens["list"])
-
-        async def shot(width, zoom, mon, fresh):
+        async def shot(req):
             try:
-                jpeg = await self.loop.run_in_executor(self.screen_pool, grab, width, zoom, mon, fresh)
-                names = [{"name": m["name"], "main": m["main"]} for m in screens["list"] or []]
-                if fresh or names != screens["sent"]:  # tell the phone which screens there are, to pick one
+                head, img = await self.loop.run_in_executor(self.screen_pool, self.screens.call, req)
+                names = head.get("mons", [])
+                if req["fresh"] or names != screens["sent"]:  # tell the phone which screens there are, to pick one
                     screens["sent"] = names
                     send({"t": "mons", "list": names})
-                send(jpeg if jpeg else {"t": "same"})  # nothing changed: no image to send
+                send(img if img else {"t": "same"})  # nothing changed: no image to send
             except Exception:
                 log.exception("Screen preview frame failed")
                 send({"t": "shotError"})
@@ -912,10 +968,10 @@ class Agent:
                         self.file_arrived(path)
                 elif t == "fx":
                     rx.abort()
-                elif t == "shot":
-                    if m.get("fresh"):
-                        framer.last_sig = None  # the phone shows nothing yet: always send one
-                    asyncio.ensure_future(shot(int(m.get("w", 720)), float(m.get("z", 1)), int(m.get("m", -1)), bool(m.get("fresh"))))
+                elif t == "shot":  # f: "webp" from newer phones (about half the size of JPEG)
+                    asyncio.ensure_future(shot({"op": "frame", "k": sk, "w": int(m.get("w", 720)), "z": float(m.get("z", 1)),
+                                                "m": int(m.get("m", -1)), "fresh": bool(m.get("fresh")),
+                                                "f": "webp" if m.get("f") == "webp" else "jpeg"}))
                 elif t == "get":  # the phone wants a laptop file
                     asyncio.ensure_future(send_file(str(m.get("id", ""))[:40], str(m.get("root", "")), str(m.get("path", ""))))
                 elif t == "gx":
@@ -923,7 +979,8 @@ class Agent:
                 elif t == "point":  # tapped on the screen preview: put the cursor there
                     mover.flush()
                     fx, fy, click = float(m.get("x", 0)), float(m.get("y", 0)), bool(m.get("click"))
-                    self.loop.run_in_executor(self.screen_pool, framer.point, fx, fy, click)
+                    self.loop.run_in_executor(self.screen_pool, self.screens.call,
+                                              {"op": "point", "k": sk, "x": fx, "y": fy, "click": click})
             except Exception as e:
                 log.exception("File receive failed")
                 rx.abort()
@@ -932,6 +989,7 @@ class Agent:
         @channel.on("close")
         def on_close():
             rx.abort()  # a half-received file is deleted, not left behind
+            self.loop.run_in_executor(self.screen_pool, self.screens.call, {"op": "drop", "k": sk})
 
     # -- fast lane: a second, unordered data channel that never waits for or resends
     #    lost packets. It only carries pointer totals (see pointer.Lane).
@@ -997,6 +1055,17 @@ class Agent:
             hello()
 
     # -- direct link: WebRTC data channel, set up through the encrypted relay
+    @staticmethod
+    def peer_address(pc):
+        """(remote, local) IP of the link's chosen network path, or None if the library hides it."""
+        try:
+            conn = pc.sctp.transport.transport._connection  # aiortc -> aioice
+            pair = next(iter(conn._nominated.values()))
+            return pair.remote_addr[0], pair.local_addr[0]
+        except Exception:  # the other two safeguards (no STUN, relay can't command) still hold
+            log.warning("Couldn't read the direct link's address", exc_info=True)
+            return None
+
     async def answer(self, msg: dict):
         sid = str(msg.get("id", ""))[:32]
         log.info("Direct link requested (%s)", sid[:6])
@@ -1011,8 +1080,17 @@ class Agent:
                           next(iter(self.peers)))
             await self.peers.pop(victim).close()
 
+        trusted = trusted_wifi()
+        if trusted:
+            wifi = await self.loop.run_in_executor(None, current_wifi)
+            if wifi not in trusted:
+                log.warning("Direct link refused (%s): laptop is on %s, not a trusted Wi-Fi",
+                            sid[:6], repr(wifi) if wifi else "no Wi-Fi")
+                self.reply_relay({"t": "answer", "id": sid, "err": "wifi"})
+                return
+
         R = await self.loop.run_in_executor(None, rtc)  # first time: loads the library off the event loop
-        pc = R.RTCPeerConnection(R.RTCConfiguration([R.RTCIceServer(urls=STUN_URL)]))
+        pc = R.RTCPeerConnection(R.RTCConfiguration([]))  # no STUN/TURN: local network only
         self.peers[sid] = pc
 
         @pc.on("datachannel")
@@ -1054,6 +1132,15 @@ class Agent:
 
         @pc.on("connectionstatechange")
         async def on_state():
+            if pc.connectionState == "connected":
+                where = self.peer_address(pc)
+                if where and not is_local_peer(*where):
+                    log.warning("Direct link closed (%s): %s is not on this laptop's network", sid[:6], where[0])
+                    if self.peers.get(sid) is pc:
+                        del self.peers[sid]
+                    await pc.close()
+                    return
+                log.info("Direct link connected (%s) from %s", sid[:6], where[0] if where else "an unknown address")
             if pc.connectionState in ("failed", "closed"):
                 log.info("Direct link %s (%s)", pc.connectionState, sid[:6])
                 if self.peers.get(sid) is pc:
@@ -1310,6 +1397,21 @@ def main():
         sys.exit(register_task())
     if "--remove-task" in args:
         sys.exit(remove_task())
+    if "--trust-wifi" in args or "--trust-any-wifi" in args:
+        cfg = load_config()
+        if "--trust-any-wifi" in args:
+            cfg.pop("wifi", None)
+            print("\nPhone Remote now works on any Wi-Fi this laptop joins (still only on the same Wi-Fi as the phone).\n")
+        else:
+            wifi = current_wifi()
+            if not wifi:
+                print("\nThis laptop isn't on Wi-Fi right now. Connect to the Wi-Fi you want to trust and run this again.\n")
+                sys.exit(1)
+            cfg["wifi"] = sorted(set(trusted_wifi()) | {wifi})
+            print(f"\nPhone Remote now only works on: {', '.join(cfg['wifi'])}\n")
+        CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
+        restrict_to_me(CONFIG_FILE)
+        return
     if "--pair" in args or "--new-key" in args:
         cfg = load_config(new_key="--new-key" in args)
         link = pairing_link(cfg)

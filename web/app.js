@@ -256,6 +256,8 @@ let clockOffset = 0, relaySince = 0, lastOnlineTs = 0;
 // ---- direct link (WebRTC data channel), set up through the encrypted relay ----
 let pc = null, dc = null, directId = null, directTimer = null, directStarted = 0;
 const isDirect = () => dc && dc.readyState === 'open';
+// Wi-Fi only: commands go over the direct link alone. The relay just introduces the two devices.
+let wifiWaitSince = 0, wifiRefused = false;
 // Fast lane: a second channel for pointer movement that never waits for or resends
 // lost packets. Each message carries running totals, so the next one covers a lost one.
 let fc = null, fastReady = false, laneStats = null;
@@ -276,13 +278,12 @@ async function startDirect() {
   directStarted = Date.now();
   closeDirect();
   const id = directId = Math.random().toString(36).slice(2, 12);
-  const conn = pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  if (!wifiWaitSince) wifiWaitSince = Date.now();
+  const conn = pc = new RTCPeerConnection({ iceServers: [] }); // no STUN/TURN: same network only
   const ch = dc = conn.createDataChannel('remote', { ordered: true });
   ch.onopen = () => {
     if (dc !== ch) return;
-    rtt = null; ping(); render();
-    // Move push updates from the relay to the direct link
-    for (const topic of ['apps', 'np']) if (subAck[topic]) sendRelay({ t: 'sub', topic, on: false });
+    rtt = null; wifiWaitSince = 0; wifiRefused = false; ping(); render();
     subscribeTabs();
   };
   ch.onclose = () => { if (dc === ch) { render(); retryDirect(document.hidden ? 3000 : 300); } }; // reconnect right away
@@ -325,7 +326,7 @@ async function startDirect() {
   });
   if (pc !== conn) return;
   sendRelay({ t: 'offer', id, sdp: conn.localDescription.sdp });
-  retryDirect(15000); // if it never opens, try again later (the relay keeps working meanwhile)
+  retryDirect(6000); // not open yet (another network?): try again soon, so joining the Wi-Fi connects quickly
 }
 function retryDirect(ms) { clearTimeout(directTimer); directTimer = setTimeout(() => { if (!isDirect()) startDirect(); }, ms); }
 
@@ -342,9 +343,14 @@ function render() {
   } else if (agentOnline === false || (agentOnline && Date.now() - lastPong > 15000 && lastPong)) {
     cls = ''; short = 'Laptop offline'; long = 'Laptop offline';
     sub = 'Wake the laptop and make sure it is online. The helper starts by itself when you sign in.';
+  } else if (agentOnline && wifiRefused) {
+    cls = ''; short = 'Not a trusted Wi-Fi'; long = 'Laptop is on another Wi-Fi';
+    sub = `${laptopName || 'The laptop'} only accepts the remote on its trusted Wi-Fi networks.`;
+  } else if (agentOnline && wifiWaitSince && Date.now() - wifiWaitSince > 7000) {
+    cls = ''; short = 'Same Wi-Fi needed'; long = 'Connect to the same Wi-Fi';
+    sub = `For safety the remote only works on the same Wi-Fi as ${laptopName || 'your laptop'}. Join that Wi-Fi on this phone. Guest networks usually block it.`;
   } else if (agentOnline) {
-    cls = 'on'; short = ms ? `Internet · ${ms}` : 'Internet'; long = `Connected ${name}`.trim();
-    sub = `Through the internet${ms ? `, ${ms} response` : ''}. On the same Wi-Fi it switches to a faster direct link.`;
+    short = 'Connecting'; long = `Connecting ${name}`.trim(); sub = 'Linking over your Wi-Fi…';
   } else { short = 'Finding laptop'; long = 'Finding your laptop'; }
   const locked = laptopLocked && (isDirect() || (relayUp && agentOnline)); // lock screen: no touchpad or typing
   if (locked) { short += ' · Locked'; long += ' (locked)'; sub += ' The laptop is locked: the touchpad and typing are paused.'; }
@@ -397,15 +403,17 @@ function sendRelay(o) {
   if (!relayUp) return;
   queue = queue.then(() => seal(o)).then(p => client.publish(CMD, p, { qos: 0 })).catch(() => {});
 }
-// Prefer the direct link (instant, already encrypted by WebRTC); fall back to the relay.
+// Commands only travel over the direct Wi-Fi link (encrypted by WebRTC). Never through the
+// internet relay: the laptop refuses them there anyway. Not linked yet: try to link.
 function send(o) {
   if (isDirect()) { try { dc.send(JSON.stringify(o)); return; } catch (e) {} }
-  sendRelay(o);
+  startDirect();
 }
 
 // Replies from the laptop, by either path
 function fromLaptop(m) {
   if (m.t === 'answer') {
+    if (m.err === 'wifi' && m.id === directId) { wifiRefused = true; render(); return; }
     if (pc && m.id === directId && pc.signalingState === 'have-local-offer') {
       pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => {});
     }
@@ -1356,12 +1364,13 @@ function setPreview(on, quiet) {
   if (on) requestShot();
   else { clearTimeout(shotTimer); if (shotUrl) { URL.revokeObjectURL(shotUrl); shotUrl = null; } $('padShot').removeAttribute('src'); }
 }
+let shotSame = 0; // unchanged frames in a row
 function requestShot() {
   if (!previewOn || shotPending || document.hidden || !bulkOpen()) return;
   shotPending = true;
   const w = Math.round(Math.min(1280, Math.max(320, $('pad').clientWidth * (devicePixelRatio || 1))));
   const mon = shotMon ? mons.findIndex(x => x.name === shotMon) : -1; // -1: the screen the cursor is on
-  bc.send(JSON.stringify({ t: 'shot', w, z: shotZoom, m: mon, fresh: !shotUrl })); // fresh: nothing shown yet, so send a frame even if unchanged
+  bc.send(JSON.stringify({ t: 'shot', w, z: shotZoom, m: mon, fresh: !shotUrl, f: 'webp' })); // fresh: nothing shown yet, so send a frame even if unchanged
   clearTimeout(shotGuard);
   shotGuard = setTimeout(() => { shotPending = false; requestShot(); }, 3000); // never get stuck waiting
 }
@@ -1422,7 +1431,9 @@ onBulk = data => {
   if (data instanceof ArrayBuffer) { // a screen frame
     shotPending = false; clearTimeout(shotGuard);
     if (!previewOn) return;
-    const url = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
+    shotSame = 0;
+    const webp = new Uint8Array(data, 0, 4).every((b, i) => b === 'RIFF'.charCodeAt(i)); // an older laptop sends JPEG
+    const url = URL.createObjectURL(new Blob([data], { type: webp ? 'image/webp' : 'image/jpeg' }));
     const img = $('padShot'), old = shotUrl;
     img.onload = () => { if (old) URL.revokeObjectURL(old); };
     img.src = shotUrl = url;
@@ -1436,7 +1447,8 @@ onBulk = data => {
   else if (m.t === 'mons') { mons = Array.isArray(m.list) ? m.list.filter(x => x && typeof x.name === 'string') : []; renderMon(); }
   else if (m.t === 'shotError') { shotPending = false; clearTimeout(shotTimer); shotTimer = setTimeout(requestShot, 1000); }
   else if (m.t === 'same') { // screen unchanged: keep the picture, ask again shortly
-    shotPending = false; clearTimeout(shotGuard); clearTimeout(shotTimer); shotTimer = setTimeout(requestShot, 250);
+    shotPending = false; clearTimeout(shotGuard); clearTimeout(shotTimer);
+    shotTimer = setTimeout(requestShot, Math.min(1000, Math.round(250 * 1.5 ** shotSame++))); // still screen: back off to 1/s
   }
 };
 

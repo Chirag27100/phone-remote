@@ -8,10 +8,25 @@ is looking. Blocking: call from a worker thread.
 Each phone gets a Framer, which remembers the last frame it sent: when the
 screen (and cursor) haven't changed, it skips the JPEG work and sending
 entirely, so a still screen costs almost nothing.
+
+The agent runs all of this in a separate, lower-priority process (Worker, below:
+`python screen.py --worker`). A frame takes ~90 ms of screen grabbing and
+encoding; inside the agent that held up touches and clicks for tens of
+milliseconds. If the process can't start, the same code runs in the agent.
+
+Frames are WebP when the phone asks for it (about half the size of JPEG at the
+same quality), JPEG otherwise.
 """
 
 import ctypes
 import io
+import json
+import os
+import struct
+import subprocess
+import sys
+import threading
+import time
 import zlib
 from ctypes import wintypes
 
@@ -146,8 +161,8 @@ class Framer:
         self.last_sig = None
         self.last_rect = None  # (left, top, width, height) of the last frame, in real screen pixels
 
-    def frame(self, width: int = 720, zoom: float = 1.0, mon: int = -1, mons: list = None):
-        """JPEG bytes, or None when nothing changed since the last frame.
+    def frame(self, width: int = 720, zoom: float = 1.0, mon: int = -1, mons: list = None, fmt: str = "jpeg"):
+        """JPEG (or WebP) bytes, or None when nothing changed since the last frame.
         zoom > 1 shows a close-up around the cursor, taken at full resolution
         (so text gets sharper, not just bigger). mon: which screen (an index into
         monitors()), or -1 for the one the cursor is on."""
@@ -195,7 +210,10 @@ class Framer:
         img = img.convert("RGB")
         for q in (60, 45, 32, 22):
             out = io.BytesIO()
-            img.save(out, "JPEG", quality=q)
+            if fmt == "webp":
+                img.save(out, "WEBP", quality=q, method=2)  # method 2: ~20 ms, half of JPEG's size
+            else:
+                img.save(out, "JPEG", quality=q)
             if out.tell() <= MAX_BYTES:
                 break
         return out.getvalue()
@@ -225,3 +243,128 @@ class Framer:
 def frame(width: int = 720, zoom: float = 1.0, mon: int = -1) -> bytes:
     """One frame, always (no change detection)."""
     return Framer().frame(width, zoom, mon, monitors() if mon >= 0 else None)
+
+
+# ---- frames for several phones, with the list of screens --------------------
+class Screens:
+    """Framers by phone, and the laptop's screens (re-read every few seconds).
+    Used inside the worker process, or in the agent itself as a fallback."""
+
+    def __init__(self):
+        self.framers = {}
+        self.mons, self.at = None, 0.0
+
+    def handle(self, req: dict):
+        """(header dict, image bytes or b"") for one request."""
+        op, k = req.get("op"), str(req.get("k", ""))
+        if op == "drop":
+            self.framers.pop(k, None)
+            return {}, b""
+        f = self.framers.get(k)
+        if f is None:
+            if len(self.framers) > 8:
+                self.framers.pop(next(iter(self.framers)))
+            f = self.framers[k] = Framer()
+        if op == "point":
+            return {"ok": f.point(float(req.get("x", 0)), float(req.get("y", 0)), bool(req.get("click")))}, b""
+        fresh = bool(req.get("fresh"))
+        if fresh:
+            f.last_sig = None  # the phone shows nothing yet: always send one
+        if fresh or time.monotonic() - self.at > 3:
+            self.mons, self.at = monitors(), time.monotonic()
+        img = f.frame(int(req.get("w", 720)), float(req.get("z", 1)), int(req.get("m", -1)), self.mons,
+                      "webp" if req.get("f") == "webp" else "jpeg")
+        names = [{"name": m["name"], "main": m["main"]} for m in self.mons or []]
+        return {"same": img is None, "mons": names}, img or b""
+
+
+def _read(stream, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        part = stream.read(n - len(buf))
+        if not part:
+            raise EOFError
+        buf += part
+    return buf
+
+
+def serve():
+    """Worker process: requests on stdin, answers on stdout, until the agent goes away."""
+    _dpi_aware()
+    screens = Screens()
+    rd, wr = sys.stdin.buffer, sys.stdout.buffer
+    while True:
+        try:
+            req = json.loads(_read(rd, struct.unpack("<I", _read(rd, 4))[0]))
+        except (EOFError, OSError):
+            return  # the agent closed the pipe (it stopped): stop too
+        try:
+            head, img = screens.handle(req)
+        except Exception as e:  # report it, keep serving
+            head, img = {"err": f"{type(e).__name__}: {e}"[:300]}, b""
+        h = json.dumps(head).encode()
+        wr.write(struct.pack("<II", len(h), len(img)) + h + img)
+        wr.flush()
+
+
+class Worker:
+    """The agent's side: one screen process, restarted if it dies; in-process if it can't run.
+    Blocking calls, one at a time: use from a single worker thread."""
+
+    def __init__(self, log=None):
+        self.log = log
+        self.proc = None
+        self.local = None  # Screens() here, once the process has failed to start twice
+        self.fails = 0
+        self.lock = threading.Lock()
+
+    def _start(self):
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+        self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--worker"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     cwd=os.path.dirname(os.path.abspath(__file__)), creationflags=flags)
+        if self.log:
+            self.log.info("Screen preview process started (pid %d)", self.proc.pid)
+
+    def call(self, req: dict):
+        with self.lock:
+            if self.local is not None:
+                return self.local.handle(req)
+            for attempt in (1, 2):
+                try:
+                    if self.proc is None or self.proc.poll() is not None:
+                        self._start()
+                    body = json.dumps(req).encode()
+                    self.proc.stdin.write(struct.pack("<I", len(body)) + body)
+                    self.proc.stdin.flush()
+                    hl, il = struct.unpack("<II", _read(self.proc.stdout, 8))
+                    head = json.loads(_read(self.proc.stdout, hl))
+                    img = _read(self.proc.stdout, il) if il else b""
+                    self.fails = 0
+                    if head.get("err"):
+                        raise RuntimeError(head["err"])
+                    return head, img
+                except (OSError, EOFError, ValueError) as e:
+                    self.close()
+                    self.fails += 1
+                    if self.log:
+                        self.log.warning("Screen preview process stopped (%s); %s", e,
+                                         "restarting it" if attempt == 1 else "giving up for now")
+            if self.fails >= 4:  # it keeps failing: do the work here instead
+                if self.log:
+                    self.log.warning("Screen preview runs inside the agent from now on")
+                self.local = Screens()
+                return self.local.handle(req)
+            raise RuntimeError("screen preview process unavailable")
+
+    def close(self):
+        p, self.proc = self.proc, None
+        if p:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
+
+if __name__ == "__main__" and "--worker" in sys.argv:
+    serve()

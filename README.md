@@ -2,23 +2,32 @@
 
 Control your Windows laptop from your phone (or another computer): touchpad, keys and typing,
 media with "now playing", open apps and browser tabs, links and files, a PS4/Xbox game
-controller, and power options. It works over any network: Wi-Fi, mobile data or a different building.
+controller, and power options. **It only works on the same Wi-Fi as the laptop**: control never goes over the internet.
 
 - **Web app** (`web/`): a static page hosted on Netlify, installable as an app (PWA) on iPhone
   (Share → Add to Home Screen), Android, or a laptop (Install in Chrome or Edge).
 - **Agent** (`agent/`): a small Python program that runs hidden on the laptop and starts when you
-  sign in. It runs no server. It connects *out* to a public MQTT relay (`broker.emqx.io`) and waits for commands.
+  sign in. It runs no server. It connects *out* to a public MQTT relay (`broker.emqx.io`), which only
+  introduces the phone to the laptop.
 
 ```
-            ┌──────── direct WebRTC link (same Wi-Fi: ~2–30 ms) ────────┐
+            ┌──────── direct WebRTC link (same Wi-Fi only: ~2–30 ms) ───┐
 phone app ──┤                                                           ├──▶ laptop agent ──▶ mouse / keyboard / …
-            └── wss ──▶ MQTT relay ◀── tls ──  (setup + fallback, ~500 ms) ┘
+            └── wss ──▶ MQTT relay ◀── tls ──  (introduction only)      ┘
       relay messages are AES-256-GCM end-to-end encrypted; the direct link is DTLS-encrypted
 ```
 
-The relay introduces the two devices, then they switch to a direct peer-to-peer link. If no direct
-path exists, commands keep going through the relay. The status pill shows **Direct** or **Internet**.
-File transfer, screen preview and the game controller need the direct link.
+The relay introduces the two devices (an encrypted "let's connect" and an online check), then every
+command goes over the direct link on your Wi-Fi. There is no fallback through the internet:
+
+- Neither side uses a STUN or TURN server, so a direct link can only form between devices that can
+  reach each other's own addresses, that is, on the same network.
+- The agent refuses every command that arrives through the relay (clicks, keys, files, power).
+- When a link opens, the agent checks the phone's address is on its network (a private IPv4 address,
+  or IPv6 in the laptop's own /64) and closes it otherwise.
+- Optionally, `pair.bat --trust-wifi` limits it to Wi-Fi networks you approved (see below).
+
+On another network the app says **Same Wi-Fi needed**. Guest networks that keep devices apart block it too.
 
 ## What's in the app
 
@@ -53,20 +62,25 @@ When the laptop is **signed out, asleep or hibernating**, nothing can run, so th
 | `install.bat` | Installs or updates the agent in `%LOCALAPPDATA%\PhoneRemote`, sets it to start at sign-in, and opens your pairing link |
 | `pair.bat` | Shows your pairing link again |
 | `pair.bat --new-key` | Makes a new key. **Every link you shared before stops working.** |
+| `pair.bat --trust-wifi` | Only accept the remote while the laptop is on this Wi-Fi (run it on each network you want to add) |
+| `pair.bat --trust-any-wifi` | Accept the remote on any Wi-Fi again (the default; still only the same Wi-Fi as the phone) |
 | `uninstall.bat` | Removes the scheduled task, stops the agent and deletes its files |
 
 ## Security
 
 - Your link looks like `https://…netlify.app/#<channel>.<key>`. The part after `#` never leaves the browser, so Netlify never sees it.
-- Each relay command is encrypted and authenticated with AES-256-GCM using that key. Commands older than 2 minutes, and repeats of a command already received, are rejected.
+- Control only works on the laptop's own network (see above): the relay can only carry the encrypted introduction.
+- Each relay message is encrypted and authenticated with AES-256-GCM using that key. Messages older than 2 minutes, and repeats of a message already received, are rejected.
 - Only http/https links can be opened on the laptop, and received files can only be saved inside Downloads › Phone Remote.
 - The site sends a strict Content-Security-Policy (no inline script or style, no eval; it may only connect to itself and the relay), so a script-injection bug can't send your key elsewhere. Text from the laptop (window titles) is always escaped before it is shown.
 - The agent ignores messages stamped before it started (so old captures can't be replayed after a restart), drops floods of messages before decrypting them, refuses files over 4 GB or that would fill the disk, and keeps `config.json` readable only by your Windows user.
-- Anyone who has your link can control your laptop. Treat it like a password, and use `pair.bat --new-key` if it leaks.
+- Anyone who has your link *and is on the same Wi-Fi* can control your laptop. Treat it like a password, and use `pair.bat --new-key` if it leaks.
 
 ## Notes
 
 - The first time the direct link starts, Windows may ask whether Python can use the network. Allow it.
+- The screen preview is made in a separate, lower-priority process (`screen.py --worker`), so grabbing and encoding
+  frames (~90 ms each) never holds up the touchpad. Frames are WebP (about half the size of JPEG) for current apps.
 - `cryptography` is pinned below 46 because aiortc's DTLS handshake hangs on OpenSSL 4. Without the pin, the direct link never opens.
 - Typed text goes into whichever laptop window has focus. The remote shows which window that was.
 - Logs are in `%LOCALAPPDATA%\PhoneRemote\agent.log`.
