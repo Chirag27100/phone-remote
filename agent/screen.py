@@ -309,7 +309,11 @@ def serve():
 
 class Worker:
     """The agent's side: one screen process, restarted if it dies; in-process if it can't run.
+    It only exists while a phone is watching: after IDLE_SECONDS without a frame request it
+    is stopped (frees ~30 MB), and the next request starts it again (~0.6 s).
     Blocking calls, one at a time: use from a single worker thread."""
+
+    IDLE_SECONDS = 60
 
     def __init__(self, log=None):
         self.log = log
@@ -317,6 +321,19 @@ class Worker:
         self.local = None  # Screens() here, once the process has failed to start twice
         self.fails = 0
         self.lock = threading.Lock()
+        self.last = 0.0  # when the last frame was asked for
+        threading.Thread(target=self._reaper, name="screen-reaper", daemon=True).start()
+
+    def _reaper(self):
+        while True:
+            time.sleep(10)
+            if self.proc is None or time.monotonic() - self.last < self.IDLE_SECONDS:
+                continue
+            with self.lock:  # not in the middle of a frame
+                if self.proc is not None and time.monotonic() - self.last >= self.IDLE_SECONDS:
+                    self.close()
+                    if self.log:
+                        self.log.info("Screen preview process stopped (not used for %d s)", self.IDLE_SECONDS)
 
     def _start(self):
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
@@ -330,6 +347,10 @@ class Worker:
         with self.lock:
             if self.local is not None:
                 return self.local.handle(req)
+            if req.get("op") == "frame":
+                self.last = time.monotonic()
+            elif self.proc is None:  # "drop" or "point" with no process: nothing to forget or point at
+                return {"ok": False}, b""
             for attempt in (1, 2):
                 try:
                     if self.proc is None or self.proc.poll() is not None:

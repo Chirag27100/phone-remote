@@ -81,6 +81,8 @@ When the laptop is **signed out, asleep or hibernating**, nothing can run, so th
 - The first time the direct link starts, Windows may ask whether Python can use the network. Allow it.
 - The screen preview is made in a separate, lower-priority process (`screen.py --worker`), so grabbing and encoding
   frames (~90 ms each) never holds up the touchpad. Frames are WebP (about half the size of JPEG) for current apps.
+  The process only runs while someone is watching: it stops a minute after the preview closes (freeing ~30 MB)
+  and starts again when it reopens (first picture in under a second).
 - `cryptography` is pinned below 46 because aiortc's DTLS handshake hangs on OpenSSL 4. Without the pin, the direct link never opens.
 - Typed text goes into whichever laptop window has focus. The remote shows which window that was.
 - Logs are in `%LOCALAPPDATA%\PhoneRemote\agent.log`.
