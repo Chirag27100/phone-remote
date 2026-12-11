@@ -14,9 +14,10 @@ function parse(h) {
   const m = /^#?([0-9a-f]{24})\.([A-Za-z0-9_-]{43})$/.exec(h || '');
   return m ? { channel: m[1], key: m[2] } : null;
 }
-let pairing = parse(location.hash);
-if (pairing) store.set('pr-link', location.hash);
-else {
+const fromHash = parse(location.hash);
+const prevLink = store.get('pr-link');
+let pairing = fromHash;
+if (!pairing) {
   pairing = parse(store.get('pr-link'));
   if (pairing) history.replaceState(null, '', '#' + pairing.channel + '.' + pairing.key);
 }
@@ -27,6 +28,13 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isDesktop = !isIOS && !/Android/i.test(navigator.userAgent) && matchMedia('(pointer: fine)').matches;
+// The laptop opens its own link right after install (agent.py adds ?pair): show the QR code
+// to scan, not a touchpad. A desktop browser seeing a link for the first time gets it too,
+// so laptops with an older helper also land on the pairing screen.
+const pairMode = !!fromHash && !standalone
+  && (new URLSearchParams(location.search).has('pair') || (isDesktop && prevLink !== location.hash));
+if (fromHash && !pairMode) store.set('pr-link', location.hash);
 let installPrompt = null;
 function renderInstall() {
   $$('.install').forEach(box => {
@@ -136,9 +144,102 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sca
 // A new link pasted into an open tab only changes the hash: start over with it.
 window.addEventListener('hashchange', () => {
   const p = parse(location.hash);
-  if (p && (!pairing || p.key !== pairing.key)) { store.set('pr-link', location.hash); location.reload(); }
+  if (p && (!pairing || p.key !== pairing.key)) {
+    if (!new URLSearchParams(location.search).has('pair')) store.set('pr-link', location.hash); // the pairing screen saves nothing
+    location.reload();
+  }
 });
-if (!pairing) { $('setup').hidden = false; return; }
+if (pairMode) { pairScreen(fromHash); return; }
+if (!pairing) {
+  document.body.classList.toggle('desktop', isDesktop);
+  $$('.site-name').forEach(el => el.textContent = location.host);
+  $('setup').hidden = false;
+  return;
+}
+
+// ---- pairing screen: a big QR code, and live status from the laptop ----
+// Self-contained (runs instead of the remote): its own relay connection and crypto.
+function pairScreen(p) {
+  const link = location.origin + location.pathname + '#' + p.channel + '.' + p.key;
+  const STATUS_T = `phoneremote/${p.channel}/s`, CMD_T = `phoneremote/${p.channel}/c`;
+  const te = new TextEncoder(), td = new TextDecoder(), ad = te.encode(p.channel);
+  $('pairScreen').hidden = false;
+  document.title = 'Pair your phone · Phone Remote';
+  try {
+    const qr = qrcode(0, 'M'); qr.addData(link); qr.make();
+    $('qrPair').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
+  } catch (e) { $('qrPair').textContent = 'QR code unavailable. Use Copy link instead.'; }
+
+  const line = (id, cls, text) => { const li = $(id); li.className = cls; li.querySelector('.t').textContent = text; };
+  line('psLaptop', 'wait', 'Checking this laptop…');
+  line('psPhone', '', 'Waiting for your phone…');
+
+  let key = null, laptopUp = false, phoneSeen = false, lastHeard = 0;
+  const mine = new Set();
+  const sealP = async obj => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: ad }, key, te.encode(JSON.stringify(obj))));
+    const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out;
+  };
+  const openP = async buf => {
+    const u = new Uint8Array(buf); if (u.length < 28) return null;
+    try { return JSON.parse(td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12), additionalData: ad }, key, u.slice(12)))); }
+    catch (e) { return null; }
+  };
+  function laptop(up, host) {
+    laptopUp = up;
+    if (up) line('psLaptop', 'ok', host ? `${host} is ready` : 'This laptop is ready');
+    else line('psLaptop', 'bad', "The laptop helper isn't running. Run install.bat again.");
+  }
+  function phone() {
+    if (phoneSeen) return;
+    phoneSeen = true;
+    line('psPhone', 'ok', 'Phone connected. You can close this page.');
+    document.querySelector('.pair').classList.add('done');
+    document.title = 'Phone connected · Phone Remote';
+  }
+  let client = null, relayOn = false;
+  async function connect() {
+    key = await crypto.subtle.importKey('raw', unb64u(p.key), 'AES-GCM', false, ['encrypt', 'decrypt']);
+    client = mqttLite.connect(BROKER, {
+      clientId: 'pr-pair-' + Math.random().toString(16).slice(2, 10),
+      keepalive: 30, reconnectPeriod: 2000, connectTimeout: 10000, clean: true,
+    });
+    client.on('connect', () => { relayOn = true; client.subscribe(STATUS_T); ping(); });
+    client.on('close', () => { relayOn = false; });
+    client.on('message', async (topic, payload) => {
+      const m = await openP(payload);
+      if (!m) return;
+      lastHeard = Date.now();
+      if (m.pong) { if (mine.has(m.pong)) laptop(true, m.host); else phone(); return; }
+      if (m.online !== undefined) laptop(!!m.online, m.host);
+      // any other reply on the relay was asked for by another device: the phone
+      if (m.online && Object.keys(m).some(k => !['ts', 'online', 'host', 'locked'].includes(k))) phone();
+    });
+  }
+  function ping() {
+    if (!client || !relayOn || document.hidden) return;
+    const id = 'p' + Math.random().toString(36).slice(2, 8);
+    mine.add(id);
+    sealP({ t: 'ping', id, ua: 'pairing screen', ts: Date.now() }).then(b => client.publish(CMD_T, b, { qos: 0 })).catch(() => {});
+  }
+  setInterval(ping, 4000);
+  // No answer at all: the helper isn't running (or never was)
+  setTimeout(() => { if (!laptopUp && !lastHeard) laptop(false); }, 8000);
+  connect();
+
+  const copyBtn = $('pairCopy'), copyLabel = copyBtn.lastChild;
+  copyBtn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(link); copyLabel.textContent = 'Link copied'; }
+    catch (e) { prompt('Copy this link', link); }
+    setTimeout(() => { copyLabel.textContent = 'Copy link'; }, 2000);
+  });
+  $('pairUseHere').addEventListener('click', () => {
+    store.set('pr-link', '#' + p.channel + '.' + p.key);
+    history.replaceState(null, '', location.pathname + '#' + p.channel + '.' + p.key);
+    location.reload();
+  });
+}
 $('app').hidden = false;
 document.body.classList.add('paired');
 $('aside').hidden = false;

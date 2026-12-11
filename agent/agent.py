@@ -1316,8 +1316,8 @@ def main():
         print("\nYour Phone Remote link (keep it private - it controls this laptop):\n")
         print("  " + link + "\n")
         if "--no-browser" not in args:
-            print("It is opening in your browser now. Scan the QR code it shows with your phone.\n")
-            webbrowser.open(link)
+            print("A page with a QR code is opening in your browser. Point your phone camera at it.\n")
+            webbrowser.open(link.replace("/#", "/?pair#", 1))  # the pairing screen: QR code + live status
         return
 
     setup_logging(console=sys.stdout is not None)

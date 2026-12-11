@@ -91,24 +91,59 @@
     <h1>Your phone is the mouse.</h1>
     <p class="lead">Move the cursor, control music and videos, switch apps and type on your laptop, from the couch.</p>
 
-    <ol class="steps">
-      <li><div><b>Get the laptop app</b><span>On your Windows laptop, <a href="/download/PhoneRemote.zip" download>download PhoneRemote.zip</a> and unzip it. It needs <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python 3</a>: tick “Add python.exe to PATH” when installing.</span></div></li>
-      <li><div><b>Run install.bat</b><span>It sets up a small helper that starts with Windows and stays out of sight. Run it again later to update.</span></div></li>
-      <li><div><b>Scan the code with this app</b><span>Your laptop shows a QR code. Tap Scan QR code below and point your phone at it.</span></div></li>
-    </ol>
+    <!-- On a laptop: get the laptop app. On a phone: scan the laptop's code. -->
+    <div class="for-desktop">
+      <a class="btn scanbtn" href="/download/PhoneRemote.zip" download><svg class="ic"><use href="#i-install"/></svg>Download for Windows</a>
+      <ol class="steps">
+        <li><div><b>Unzip it and double-click install.bat</b><span>No Python? Get <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python 3</a> first and tick “Add python.exe to PATH”.</span></div></li>
+        <li><div><b>A QR code opens on this laptop</b><span>The helper starts with Windows and stays out of sight.</span></div></li>
+        <li><div><b>Point your phone's camera at it</b><span>That's it. Your phone is now the remote.</span></div></li>
+      </ol>
+    </div>
+    <div class="for-phone">
+      <ol class="steps">
+        <li><div><b>On your laptop, open this page</b><span><b class="site-name"></b> and download the Windows helper. It shows a QR code when it's done.</span></div></li>
+        <li><div><b>Scan that QR code</b><span>With your camera, or with the button below.</span></div></li>
+      </ol>
+      <button class="btn scanbtn" id="scanBtn" type="button"><svg class="ic"><use href="#i-scan"/></svg>Scan QR code</button>
+    </div>
 
-    <button class="btn scanbtn" id="scanBtn" type="button"><svg class="ic"><use href="#i-scan"/></svg>Scan QR code</button>
-
-    <form id="pasteForm" class="panel">
-      <h2>Or paste your link</h2>
-      <p>On the laptop page, open <b>Settings</b> and tap <b>Copy link</b>, then paste it here.</p>
-      <div class="field">
-        <input id="pasteLink" placeholder="Paste your link" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Your Phone Remote link">
-        <button class="btn" type="submit">Connect</button>
-      </div>
-      <div id="pasteNote" class="msg" role="status"></div>
-    </form>
+    <details class="panel paste">
+      <summary>Have a link instead?</summary>
+      <form id="pasteForm">
+        <p>Paste the Phone Remote link from your laptop.</p>
+        <div class="field">
+          <input id="pasteLink" placeholder="Paste your link" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Your Phone Remote link">
+          <button class="btn" type="submit">Connect</button>
+        </div>
+        <div id="pasteNote" class="msg" role="status"></div>
+      </form>
+    </details>
     <div class="install" hidden></div>
+  </div>
+</section>
+
+<!-- ================= pairing screen (the laptop, right after install) ================= -->
+<section id="pairScreen" hidden>
+  <div class="pair">
+    <div class="pair-qr" id="qrPair" aria-label="Pairing QR code"></div>
+    <div class="pair-text">
+      <h1>Scan this with your phone</h1>
+      <ol class="steps">
+        <li><div><b>Open your phone's camera</b><span>iPhone or Android, the normal Camera app.</span></div></li>
+        <li><div><b>Point it at the code</b><span>Tap the link that pops up. Your phone becomes the remote, no app store needed.</span></div></li>
+        <li><div><b>Keep it handy</b><span>iPhone: Share → Add to Home Screen. Android: Install app. Then scan once more from inside it.</span></div></li>
+      </ol>
+      <ul class="pair-status" aria-live="polite">
+        <li id="psLaptop"><span class="dot"></span><span class="t">Checking this laptop…</span></li>
+        <li id="psPhone"><span class="dot"></span><span class="t">Waiting for your phone…</span></li>
+      </ul>
+      <div class="pair-actions">
+        <button class="btn quiet" id="pairCopy" type="button"><svg class="ic"><use href="#i-copy"/></svg>Copy link</button>
+        <button class="linkish" id="pairUseHere" type="button">Use this laptop as the remote instead</button>
+      </div>
+      <p class="pair-warn">This code is the key to this laptop. Only scan it with your own devices.</p>
+    </div>
   </div>
 </section>
 
