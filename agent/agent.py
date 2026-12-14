@@ -101,6 +101,15 @@ DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PhoneRemote"
 CONFIG_FILE = DATA_DIR / "config.json"
 LOG_FILE = DATA_DIR / "agent.log"
 LOCK_PORT = 47613  # localhost-only socket used to keep a single copy running
+# Self-repair: after running for days through sleep and Wi-Fi reconnects, the agent was once
+# seen answering every direct-link request without any ever connecting, until it was restarted.
+# So: when this many attempts in a row fail within the window, the agent restarts itself, at
+# most once per REPAIR_MIN_GAP (a restart that doesn't help must not turn into a loop).
+REPAIR_AFTER_FAILS = int(os.environ.get("PHONE_REMOTE_REPAIR_FAILS", 5))
+REPAIR_WINDOW = 180      # seconds
+REPAIR_MIN_GAP = 600     # seconds between self-restarts
+LINK_TIMEOUT = 20        # seconds an attempt may take to connect before it counts as failed
+REPAIR_FILE = DATA_DIR / "self-repair.json"
 
 # ---- keys the web app may press ---------------------------------------------
 KEYS = {
@@ -341,6 +350,8 @@ class Agent:
         self.loop = None
         self.locked = False  # lock screen showing: the phone pauses the touchpad
         self.peers = {}  # session id -> RTCPeerConnection
+        self.link_fails = []  # when recent direct-link attempts failed (cleared by a success)
+        self.lock = None      # the single-instance socket, released before a self-restart
         # Open-apps work blocks (UI Automation is COM), so it gets its own thread
         self.apps_pool = ThreadPoolExecutor(1, thread_name_prefix="apps", initializer=self._apps_init)
         self.bright_pool = ThreadPoolExecutor(1, thread_name_prefix="bright")  # monitors answer slowly (DDC/CI)
@@ -1056,6 +1067,68 @@ class Agent:
 
     # -- direct link: WebRTC data channel, set up through the encrypted relay
     @staticmethod
+    def offer_from_this_laptop(sdp: str) -> bool:
+        """True when the offer lists one of this laptop's own addresses (phones send .local names)."""
+        try:
+            from aioice import ice
+            mine = set(ice.get_host_addresses(use_ipv4=True, use_ipv6=True))
+        except Exception:
+            return False
+        for line in sdp.splitlines():
+            parts = line.split()
+            if line.startswith("a=candidate:") and len(parts) > 4 and parts[4] in mine:
+                return True
+        return False
+
+    def link_failed(self, sid: str):
+        now = time.monotonic()
+        self.link_fails = [t for t in self.link_fails if now - t < REPAIR_WINDOW] + [now]
+        n = len(self.link_fails)
+        log.info("Direct link failed (%s): %d in a row", sid[:6], n)
+        if n >= REPAIR_AFTER_FAILS:
+            self.link_fails.clear()
+            self.self_repair(f"{n} direct-link attempts in a row failed")
+
+    def self_repair(self, why: str):
+        """Restart this agent (what fixed the stuck state by hand), unless it did so recently."""
+        try:
+            last = json.loads(REPAIR_FILE.read_text()).get("at", 0)
+        except (OSError, ValueError):
+            last = 0
+        if time.time() - last < REPAIR_MIN_GAP:
+            log.warning("Self-repair skipped (%s): already restarted %d s ago", why, time.time() - last)
+            return
+        try:
+            REPAIR_FILE.write_text(json.dumps({"at": time.time(), "why": why}))
+        except OSError:
+            pass
+        log.warning("Self-repair: %s; restarting the agent", why)
+        self.loop.call_later(0.5, self.restart_process)
+
+    def restart_process(self):
+        """Start a fresh copy of the agent and exit this one."""
+        try:
+            self.client.disconnect()  # a clean goodbye: the relay won't announce "offline"
+        except Exception:
+            pass
+        if self.lock is not None:
+            self.lock.close()  # let the new copy take the single-instance lock
+        args = [sys.executable, os.path.abspath(__file__)] + sys.argv[1:]
+        base = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        for flags in (base | 0x01000000, base):  # also break away from a job object, if allowed
+            try:
+                subprocess.Popen(args, creationflags=flags, close_fds=True,
+                                 cwd=os.path.dirname(os.path.abspath(__file__)))
+                break
+            except OSError:
+                continue
+        else:
+            log.error("Self-repair: couldn't start a new copy; carrying on")
+            return
+        logging.shutdown()
+        os._exit(0)
+
+    @staticmethod
     def peer_address(pc):
         """(remote, local) IP of the link's chosen network path, or None if the library hides it."""
         try:
@@ -1125,6 +1198,28 @@ class Agent:
             return ", ".join(f"{k} x{v}" for k, v in kinds.items()) or "none"
 
         log.info("Direct link offer (%s): %s", sid[:6], summary(msg.get("sdp", "")))
+        # This laptop's own browser (the remote opened on the laptop itself) offers its real
+        # addresses; its attempts don't say anything about phones, so they never count.
+        attempt = {"ok": False, "counted": False, "own": self.offer_from_this_laptop(msg.get("sdp", ""))}
+
+        def outcome(ok: bool):
+            if attempt["counted"]:
+                return
+            attempt["counted"] = True
+            if ok:
+                self.link_fails.clear()
+            elif not attempt["own"]:
+                self.link_failed(sid)
+
+        async def give_up():
+            await asyncio.sleep(LINK_TIMEOUT)
+            if not attempt["ok"] and pc.connectionState not in ("connected", "closed"):
+                log.info("Direct link timed out (%s): not connected after %d s", sid[:6], LINK_TIMEOUT)
+                outcome(False)
+                if self.peers.get(sid) is pc:
+                    del self.peers[sid]
+                await pc.close()
+        asyncio.ensure_future(give_up())
 
         @pc.on("iceconnectionstatechange")
         async def on_ice():
@@ -1141,7 +1236,10 @@ class Agent:
                     await pc.close()
                     return
                 log.info("Direct link connected (%s) from %s", sid[:6], where[0] if where else "an unknown address")
+                attempt["ok"] = True
+                outcome(True)
             if pc.connectionState in ("failed", "closed"):
+                outcome(attempt["ok"])  # closed before it ever connected: a failed attempt
                 log.info("Direct link %s (%s)", pc.connectionState, sid[:6])
                 if self.peers.get(sid) is pc:
                     del self.peers[sid]
@@ -1429,7 +1527,9 @@ def main():
         return
     cfg = load_config()
     log.info("Agent starting, channel %s...", cfg["channel"][:6])
-    Agent(cfg).run()
+    agent = Agent(cfg)
+    agent.lock = lock
+    agent.run()
 
 
 if __name__ == "__main__":

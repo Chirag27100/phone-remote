@@ -83,6 +83,9 @@ When the laptop is **signed out, asleep or hibernating**, nothing can run, so th
   frames (~90 ms each) never holds up the touchpad. Frames are WebP (about half the size of JPEG) for current apps.
   The process only runs while someone is watching: it stops a minute after the preview closes (freeing ~30 MB)
   and starts again when it reopens (first picture in under a second).
+- Self-repair: if 5 Wi-Fi links in a row fail to connect within 3 minutes (seen once after days of sleep and
+  Wi-Fi reconnects, until a restart fixed it), the agent restarts itself, at most once every 10 minutes.
+  Attempts from the laptop's own browser don't count. The log says why (`Self-repair: ...`).
 - `cryptography` is pinned below 46 because aiortc's DTLS handshake hangs on OpenSSL 4. Without the pin, the direct link never opens.
 - Typed text goes into whichever laptop window has focus. The remote shows which window that was.
 - Logs are in `%LOCALAPPDATA%\PhoneRemote\agent.log`.
