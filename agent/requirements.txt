@@ -1,6 +1,6 @@
 paho-mqtt>=2.1
 pynput>=1.7.6
-aiortc>=1.9
+aiortc>=1.17.2
 uiautomation>=2.0  # reads browser tabs for the Apps panel
 vgamepad>=0.1  # virtual PS4 controller for Game mode (its install offers the ViGEmBus driver)
 pillow>=10  # screen preview frames, artwork
@@ -9,9 +9,11 @@ winrt-Windows.Media.Control>=2.0  # "now playing" from Windows' media sessions (
 winrt-Windows.Storage.Streams>=2.0  # reads the artwork; imported directly by media.py
 winrt-Windows.UI.Notifications>=2.0  # Windows notifications (agent/notify.py)
 winrt-Windows.Data.Xml.Dom>=2.0  # builds those notifications
-# aiortc's DTLS handshake hangs with OpenSSL 4 (bundled from cryptography 46 on),
-# which silently breaks the direct link. Stay on the OpenSSL 3 line.
-cryptography>=44,<46
-pyopenssl>=24.3,<25.2
+# Older aiortc hung in the DTLS handshake with OpenSSL 4 (bundled from cryptography 46 on),
+# so these were held back. aiortc 1.17.2 with cryptography 51 / OpenSSL 4.1 was tested against
+# a browser (direct link, data channels, screen preview): it works. If the direct link ever stops
+# opening after an update, check these three first.
+cryptography>=50  # earlier versions bundle a vulnerable OpenSSL (GHSA-537c-gmf6-5ccf and others)
+pyopenssl>=26  # 25.x: DTLS cookie callback overflow (GHSA-5pwr-322w-8jr4)
 psutil>=5.9  # battery, CPU and memory for the laptop status card
 comtypes>=1.4  # Windows' brightness control (WMI) for agent/brightness.py

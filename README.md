@@ -51,7 +51,9 @@ On another network the app says **Same Wi-Fi needed**. Guest networks that keep 
 3. Your browser opens your private link with a QR code. In the app on your phone, tap **Scan QR code**.
 
 The agent now starts by itself each time you sign in, as a Task Scheduler task ("PhoneRemote") that also starts it
-again within a minute if it ever stops. Run `install.bat` again to update it.
+again within a minute if it ever stops. If Windows doesn't let your account create tasks, install.bat puts a
+"Phone Remote" shortcut in your Startup folder instead (Task Manager > Startup apps lists it). Run `install.bat`
+again to update it.
 
 While the laptop is **locked** the agent keeps running: Media, Apps, Share and the power menu still work, but Windows
 doesn't accept mouse, keys or typing on the lock screen, so the app shows "Laptop is locked" on the Touchpad tab.
@@ -59,7 +61,7 @@ When the laptop is **signed out, asleep or hibernating**, nothing can run, so th
 
 | File | What it does |
 |---|---|
-| `install.bat` | Installs or updates the agent in `%LOCALAPPDATA%\PhoneRemote`, sets it to start at sign-in, and opens your pairing link |
+| `install.bat` | Installs or updates the agent in `%LOCALAPPDATA%\PhoneRemote\app` (settings, logs and Python stay in `%LOCALAPPDATA%\PhoneRemote`), sets it to start at sign-in, and opens your pairing link. Stops with a clear message if its files can't be copied. |
 | `pair.bat` | Shows your pairing link again |
 | `pair.bat --new-key` | Makes a new key. **Every link you shared before stops working.** |
 | `pair.bat --trust-wifi` | Only accept the remote while the laptop is on this Wi-Fi (run it on each network you want to add) |
@@ -86,7 +88,8 @@ When the laptop is **signed out, asleep or hibernating**, nothing can run, so th
 - Self-repair: if 5 Wi-Fi links in a row fail to connect within 3 minutes (seen once after days of sleep and
   Wi-Fi reconnects, until a restart fixed it), the agent restarts itself, at most once every 10 minutes.
   Attempts from the laptop's own browser don't count. The log says why (`Self-repair: ...`).
-- `cryptography` is pinned below 46 because aiortc's DTLS handshake hangs on OpenSSL 4. Without the pin, the direct link never opens.
+- `cryptography` was held below 46 because older aiortc hung in the DTLS handshake on OpenSSL 4. With aiortc 1.17.2 that
+  works (tested with cryptography 51 / OpenSSL 4.1), so the requirements now ask for the patched versions instead.
 - Typed text goes into whichever laptop window has focus. The remote shows which window that was.
 - Logs are in `%LOCALAPPDATA%\PhoneRemote\agent.log`.
 

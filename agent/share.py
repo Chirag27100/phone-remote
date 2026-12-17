@@ -37,10 +37,13 @@ MAX_CLIP = 100_000  # characters sent to the phone
 
 
 def _open_clipboard() -> bool:
-    for _ in range(20):  # another app may hold it for a moment
+    """Another app may hold the clipboard for a moment (a clipboard manager, a remote desktop,
+    an app copying something big). Keep trying for about 3.5 s, more patiently as it goes on.
+    Blocking: call from a worker thread, never the agent's event loop."""
+    for i in range(40):
         if user32.OpenClipboard(None):
             return True
-        time.sleep(0.02)
+        time.sleep(min(0.01 * (i + 1), 0.1))
     return False
 
 

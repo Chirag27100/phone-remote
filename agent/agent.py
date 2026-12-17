@@ -922,6 +922,27 @@ class Agent:
             if channel.readyState == "open":
                 channel.send(obj if isinstance(obj, bytes) else json.dumps(obj))
 
+        async def clip_image(fid, path):
+            """Put a received image on the clipboard in a worker thread: converting it and
+            waiting for a busy clipboard must not hold up touches and clicks."""
+            def work():
+                try:
+                    data = path.read_bytes()
+                    return share.set_clipboard_image(data), len(data)
+                finally:
+                    path.unlink(missing_ok=True)
+            try:
+                ok, size = await self.loop.run_in_executor(None, work)
+                if not ok:
+                    raise IOError("Couldn't reach the laptop's clipboard. Another app is using it; try again.")
+            except Exception as e:
+                log.warning("Clipboard image failed: %s", e)
+                send({"t": "ferr", "id": fid, "err": str(e)[:200] if isinstance(e, (OSError, ValueError)) else "Couldn't put the image on the clipboard."})
+                return
+            log.info("Put an image on the clipboard (%d KB)", size // 1024)
+            send({"t": "fd", "id": fid, "clipped": True})
+            self.toast("Image from your phone", "It's on the clipboard. Press Ctrl+V to paste.", tag="clip")
+
         screens = {"sent": None}  # the screen list the phone was last told about
 
         async def shot(req):
@@ -964,16 +985,7 @@ class Agent:
                     clip = bool(rx.cur and rx.cur.get("clip"))
                     path = rx.finish(str(m["id"]))
                     if path and clip:  # an image for the clipboard: put it there, don't keep the file
-                        try:
-                            data = path.read_bytes()
-                            ok = share.set_clipboard_image(data)
-                        finally:
-                            path.unlink(missing_ok=True)
-                        if not ok:
-                            raise IOError("Couldn't reach the laptop's clipboard.")
-                        log.info("Put an image on the clipboard (%d KB)", len(data) // 1024)
-                        send({"t": "fd", "id": m["id"], "clipped": True})
-                        self.toast("Image from your phone", "It's on the clipboard. Press Ctrl+V to paste.", tag="clip")
+                        asyncio.ensure_future(clip_image(str(m["id"]), path))
                     elif path:
                         send({"t": "fd", "id": m["id"], "name": path.name, "path": str(path)})
                         self.file_arrived(path)
